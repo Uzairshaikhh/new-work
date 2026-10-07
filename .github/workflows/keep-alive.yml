@@ -1,0 +1,18 @@
+name: Keep backend alive
+
+# Render's free tier puts the backend to sleep after ~15 minutes with no
+# traffic; the next visitor then waits 30+ seconds for it to wake up, which
+# is the actual cause of "the website opens slowly" no matter what the
+# frontend code does. Ping it regularly, well under that 15-minute window,
+# so it never gets the chance to fall asleep.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping backend
+        run: curl -sf --max-time 60 https://new-work-klfh.onrender.com/api/ || echo "Ping failed (backend may have been asleep) — this run's purpose was to wake it for next time."
