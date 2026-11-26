@@ -4,7 +4,7 @@ import { Plus, Pencil, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import FileUploader from "../../components/FileUploader";
 
-const empty = { name: "", description: "", image_url: "" };
+const empty = { name: "", description: "", image_url: "", status: "active" };
 
 const AdminCategories = () => {
   const [items, setItems] = useState([]);
@@ -14,7 +14,7 @@ const AdminCategories = () => {
   const [form, setForm] = useState(empty);
 
   const load = () =>
-    api.get("/categories").then((r) => setItems(r.data)).finally(() => setLoading(false));
+    api.get("/categories?include_inactive=true").then((r) => setItems(r.data)).finally(() => setLoading(false));
 
   useEffect(() => { load(); }, []);
 
@@ -81,6 +81,7 @@ const AdminCategories = () => {
               </div>
               <div className="p-5">
                 <h3 className="font-display text-2xl text-white">{c.name}</h3>
+                {c.status === "inactive" && <span className="text-[9px] uppercase tracking-wider text-red-400">Hidden from website</span>}
                 {c.description && <p className="text-xs text-neutral-400 mt-2 line-clamp-2">{c.description}</p>}
                 <div className="mt-4 flex gap-2">
                   <button onClick={() => open(c)} className="btn-ghost-gold !py-2 !px-3 !text-[10px]" data-testid={`edit-category-${c.id}`}>
@@ -115,6 +116,15 @@ const AdminCategories = () => {
                   className="w-full bg-[#0a0a0a] border border-[#D4AF37]/20 focus:border-[#D4AF37] outline-none px-4 py-3 text-white font-light" data-testid="category-desc-input" />
               </div>
               <FileUploader value={form.image_url} onChange={(v) => setForm({ ...form, image_url: v })} label="Cover Image" testid="category-image" />
+              <div>
+                <label className="eyebrow block mb-3">Visibility</label>
+                <select value={form.status || "active"} onChange={(e) => setForm({ ...form, status: e.target.value })}
+                  className="w-full bg-[#0a0a0a] border border-[#D4AF37]/20 focus:border-[#D4AF37] outline-none px-4 py-3 text-white font-light"
+                  data-testid="category-status-select">
+                  <option value="active">Active — shown on website</option>
+                  <option value="inactive">Inactive — hidden (with its products)</option>
+                </select>
+              </div>
               <div className="flex gap-3 pt-4">
                 <button type="submit" className="btn-gold flex-1" data-testid="category-form-submit">
                   {editing ? "Save Changes" : "Create Collection"}

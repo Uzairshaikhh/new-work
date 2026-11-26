@@ -18,14 +18,27 @@ const SearchOverlay = ({ open, onClose }) => {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
 
+  // Categories are tiny - load once when the overlay opens
   useEffect(() => {
-    if (!open) { setQuery(""); return; }
+    if (!open) { setQuery(""); setProducts([]); return; }
     setHistory(readHistory());
-    setLoading(true);
-    Promise.all([api.get("/products?limit=100"), api.get("/categories")])
-      .then(([p, c]) => { setProducts(p.data); setCategories(c.data); })
-      .finally(() => setLoading(false));
+    api.get("/categories").then((c) => setCategories(c.data)).catch(() => {});
   }, [open]);
+
+  // Products: debounced server-side search across the WHOLE catalogue
+  useEffect(() => {
+    const q = query.trim();
+    if (!open || q.length < 2) { setProducts([]); setLoading(false); return; }
+    let active = true;
+    setLoading(true);
+    const t = setTimeout(() => {
+      api.get("/products/page", { params: { q, limit: 8 } })
+        .then((r) => active && setProducts(r.data.items))
+        .catch(() => active && setProducts([]))
+        .finally(() => active && setLoading(false));
+    }, 250);
+    return () => { active = false; clearTimeout(t); };
+  }, [query, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -47,11 +60,7 @@ const SearchOverlay = ({ open, onClose }) => {
     return () => clearTimeout(t);
   }, [query, open]);
 
-  const filteredProducts = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-    return products.filter((p) => p.name.toLowerCase().includes(q) || (p.description || "").toLowerCase().includes(q)).slice(0, 8);
-  }, [products, query]);
+  const filteredProducts = products; // already filtered + ranked by the server
 
   const filteredCategories = useMemo(() => {
     const q = query.trim().toLowerCase();

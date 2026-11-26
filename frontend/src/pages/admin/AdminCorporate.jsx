@@ -22,7 +22,7 @@ const AdminCorporate = () => {
   const [tab, setTab] = useState("details");
 
   const load = () =>
-    Promise.all([api.get("/corporate-categories"), api.get("/products?limit=1000")])
+    Promise.all([api.get("/corporate-categories?include_inactive=true"), api.get("/products?limit=5000")])
       .then(([c, p]) => { setItems(c.data); setAllProducts(p.data); })
       .catch(() => {}).finally(() => setLoading(false));
 

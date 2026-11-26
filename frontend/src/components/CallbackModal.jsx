@@ -13,6 +13,7 @@ const CallbackModal = ({ open, onClose }) => {
   const [form, setForm] = useState({ name: "", phone: "", preferred_time: "Anytime", note: "" });
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
+  const [error, setError] = useState("");
 
   if (!open) return null;
 
@@ -20,12 +21,13 @@ const CallbackModal = ({ open, onClose }) => {
     e.preventDefault();
     if (!form.name.trim() || !form.phone.trim()) return;
     setLoading(true);
+    setError("");
     try {
       await api.post("/callback-request", form);
       setDone(true);
     } catch {
-      // silently fail — user already sees a submission
-      setDone(true);
+      // Only confirm when the request was actually saved
+      setError("Could not send your request. Please try again, or call / WhatsApp us directly.");
     } finally {
       setLoading(false);
     }
@@ -33,7 +35,7 @@ const CallbackModal = ({ open, onClose }) => {
 
   const handleClose = () => {
     onClose();
-    setTimeout(() => { setDone(false); setForm({ name: "", phone: "", preferred_time: "Anytime", note: "" }); }, 300);
+    setTimeout(() => { setDone(false); setError(""); setForm({ name: "", phone: "", preferred_time: "Anytime", note: "" }); }, 300);
   };
 
   return (
@@ -110,6 +112,7 @@ const CallbackModal = ({ open, onClose }) => {
                   className="w-full bg-[#0a0a0a] border border-[#d4af37]/20 focus:border-[#d4af37] outline-none px-4 py-3 text-white text-sm font-light resize-none"
                 />
               </div>
+              {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
               <button type="submit" disabled={loading} className="btn-amber w-full !py-3 disabled:opacity-60">
                 {loading ? <Loader2 size={15} className="animate-spin" /> : <Phone size={15} />}
                 {loading ? "Sending…" : "Request Callback"}

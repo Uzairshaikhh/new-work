@@ -27,9 +27,8 @@ const CollectionView = () => {
       if (!found) { setLoading(false); return; }
       setCol(found);
       if (found.product_ids?.length > 0) {
-        const all = await api.get("/products?limit=1000").catch(() => ({ data: [] }));
-        const filtered = all.data.filter((p) => found.product_ids.includes(p.id));
-        if (mounted) setProducts(filtered);
+        const res = await api.get("/products", { params: { ids: found.product_ids.join(","), limit: 500 } }).catch(() => ({ data: [] }));
+        if (mounted) setProducts(res.data);
       }
     }).catch(() => {}).finally(() => mounted && setLoading(false));
     return () => { mounted = false; };

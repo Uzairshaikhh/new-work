@@ -19,7 +19,8 @@ from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, UploadF
 from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+import re
 
 # ---------- Config ----------
 MONGO_URL = os.environ['MONGO_URL']
@@ -30,12 +31,18 @@ ADMIN_PASSWORD = os.environ['ADMIN_PASSWORD']
 EMERGENT_KEY = os.environ.get('EMERGENT_LLM_KEY')
 APP_NAME = os.environ.get('APP_NAME', 'amazing-groups')
 
-cloudinary.config(
-    cloud_name=os.environ["CLOUDINARY_CLOUD_NAME"],
-    api_key=os.environ["CLOUDINARY_API_KEY"],
-    api_secret=os.environ["CLOUDINARY_API_SECRET"],
-    secure=True
+# Cloudinary is optional at startup: without it the site still serves every
+# page; only file uploads are refused (with a clear 503) until it is set.
+CLOUDINARY_ENABLED = all(
+    os.environ.get(k) for k in ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET")
 )
+if CLOUDINARY_ENABLED:
+    cloudinary.config(
+        cloud_name=os.environ["CLOUDINARY_CLOUD_NAME"],
+        api_key=os.environ["CLOUDINARY_API_KEY"],
+        api_secret=os.environ["CLOUDINARY_API_SECRET"],
+        secure=True
+    )
 
 JWT_ALGORITHM = "HS256"
 
@@ -47,6 +54,8 @@ api_router = APIRouter(prefix="/api")
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+if not CLOUDINARY_ENABLED:
+    logger.warning("Cloudinary environment variables are not set - file uploads are disabled.")
 
 
 def init_storage():
@@ -54,7 +63,9 @@ def init_storage():
     return None
 
 
-async def put_object(path: str, data: bytes, content_type: str) -> dict:
+async def put_object(path: str, data: bytes, content_type: str, private: bool = False) -> dict:
+    if not CLOUDINARY_ENABLED:
+        raise HTTPException(status_code=503, detail="File uploads are not configured on this server.")
     # cloudinary.uploader.upload() is a blocking network call; run it off the
     # event loop so a single admin upload doesn't stall every other request.
     upload_result = await asyncio.to_thread(
@@ -63,6 +74,9 @@ async def put_object(path: str, data: bytes, content_type: str) -> dict:
         public_id=path,
         resource_type="auto",
         overwrite=True,
+        # Customer uploads are stored as "authenticated" assets: they can only
+        # be viewed through short-lived signed URLs generated for admins.
+        type="authenticated" if private else "upload",
     )
 
     return {
@@ -158,6 +172,15 @@ class SubcategoryIn(BaseModel):
 class PriceTier(BaseModel):
     qty: str
     price: str
+
+    # The admin form's quantity box is a number input; accept numbers as well
+    # as text so a save never fails just because of the value's type.
+    @field_validator("qty", "price", mode="before")
+    @classmethod
+    def _to_str(cls, v):
+        if v is None:
+            return ""
+        return str(v)
 
 
 class Testimonial(BaseModel):
@@ -318,98 +341,255 @@ async def list_sliders():
     return items
 
 
+# ---------- Visibility helpers ----------
+# Items whose status is "inactive" are hidden from the public storefront.
+# Admin pages call the same endpoints with ?include_inactive=true plus their
+# token, so admins still see (and can re-activate) everything.
+
+ACTIVE_FILTER = {"status": {"$ne": "inactive"}}
+
+
+async def _is_admin(request: Request) -> bool:
+    try:
+        await get_current_admin(request)
+        return True
+    except HTTPException:
+        return False
+
+
+async def _show_all(request: Request, include_inactive: bool) -> bool:
+    return bool(include_inactive) and await _is_admin(request)
+
+
+_hidden_cache = {"at": None, "val": ([], [])}
+
+
+def _invalidate_hidden_cache():
+    _hidden_cache["at"] = None
+
+
+async def _hidden_parent_ids():
+    """Ids of inactive categories / subcategories. Cached for 60s (and cleared
+    on every category/subcategory save) so product requests stay fast."""
+    import time as _t
+    if _hidden_cache["at"] is not None and _t.monotonic() - _hidden_cache["at"] < 60:
+        return _hidden_cache["val"]
+    cats = await db.categories.find({"status": "inactive"}, {"_id": 0, "id": 1}).to_list(1000)
+    subs = await db.subcategories.find({"status": "inactive"}, {"_id": 0, "id": 1}).to_list(5000)
+    val = ([c["id"] for c in cats], [x["id"] for x in subs])
+    _hidden_cache.update(at=_t.monotonic(), val=val)
+    return val
+
+
+async def _public_product_filter() -> dict:
+    q = dict(ACTIVE_FILTER)
+    cat_ids, sub_ids = await _hidden_parent_ids()
+    if cat_ids:
+        q["category_id"] = {"$nin": cat_ids}
+    if sub_ids:
+        q["subcategory_id"] = {"$nin": sub_ids}
+    return q
+
+
+def _merge(base: dict, extra: dict) -> dict:
+    """AND two Mongo filters without one key silently overwriting the other."""
+    if not base:
+        return extra
+    if not extra:
+        return base
+    return {"$and": [base, extra]}
+
+
+PRODUCT_SORTS = {
+    "default": [("sort_order", 1), ("created_at", 1)],
+    "az": [("name", 1)],
+    "za": [("name", -1)],
+    "newest": [("created_at", -1)],
+}
+
+
 @api_router.get("/categories")
-async def list_categories():
-    items = await db.categories.find({}, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(500)
+async def list_categories(request: Request, include_inactive: bool = False):
+    q = {} if await _show_all(request, include_inactive) else ACTIVE_FILTER
+    items = await db.categories.find(q, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(500)
     return items
 
 
 @api_router.get("/categories/slug/{slug}")
-async def get_category_by_slug(slug: str):
-    item = await db.categories.find_one({"slug": slug}, {"_id": 0})
+async def get_category_by_slug(slug: str, request: Request, include_inactive: bool = False):
+    q = {"slug": slug}
+    if not await _show_all(request, include_inactive):
+        q.update(ACTIVE_FILTER)
+    item = await db.categories.find_one(q, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Category not found")
     return item
 
 
 @api_router.get("/categories/{category_id}")
-async def get_category(category_id: str):
-    item = await db.categories.find_one({"id": category_id}, {"_id": 0})
+async def get_category(category_id: str, request: Request, include_inactive: bool = False):
+    q = {"id": category_id}
+    if not await _show_all(request, include_inactive):
+        q.update(ACTIVE_FILTER)
+    item = await db.categories.find_one(q, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Category not found")
     return item
 
 
 @api_router.get("/categories/{category_id}/products")
-async def list_category_products(category_id: str):
-    items = await db.products.find({"category_id": category_id}, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(500)
+async def list_category_products(category_id: str, request: Request, include_inactive: bool = False):
+    q = {"category_id": category_id}
+    if not await _show_all(request, include_inactive):
+        q = _merge(await _public_product_filter(), q)
+    items = await db.products.find(q, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(2000)
     return items
 
 
 @api_router.get("/subcategories")
-async def list_subcategories():
-    items = await db.subcategories.find({}, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(500)
+async def list_subcategories(request: Request, include_inactive: bool = False):
+    q = {} if await _show_all(request, include_inactive) else ACTIVE_FILTER
+    items = await db.subcategories.find(q, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(2000)
     return items
 
 
 @api_router.get("/subcategories/category/{category_id}")
-async def list_subcategories_by_category(category_id: str):
-    items = await db.subcategories.find({"category_id": category_id}, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(500)
+async def list_subcategories_by_category(category_id: str, request: Request, include_inactive: bool = False):
+    q = {"category_id": category_id}
+    if not await _show_all(request, include_inactive):
+        q.update(ACTIVE_FILTER)
+    items = await db.subcategories.find(q, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(500)
     return items
 
 
 @api_router.get("/subcategories/slug/{slug}")
-async def get_subcategory_by_slug(slug: str):
-    item = await db.subcategories.find_one({"slug": slug}, {"_id": 0})
+async def get_subcategory_by_slug(slug: str, request: Request, include_inactive: bool = False):
+    q = {"slug": slug}
+    if not await _show_all(request, include_inactive):
+        q.update(ACTIVE_FILTER)
+    item = await db.subcategories.find_one(q, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Subcategory not found")
     return item
 
 
 @api_router.get("/subcategories/{subcategory_id}")
-async def get_subcategory(subcategory_id: str):
-    item = await db.subcategories.find_one({"id": subcategory_id}, {"_id": 0})
+async def get_subcategory(subcategory_id: str, request: Request, include_inactive: bool = False):
+    q = {"id": subcategory_id}
+    if not await _show_all(request, include_inactive):
+        q.update(ACTIVE_FILTER)
+    item = await db.subcategories.find_one(q, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Subcategory not found")
     return item
 
 
 @api_router.get("/subcategories/{subcategory_id}/products")
-async def list_subcategory_products(subcategory_id: str):
-    items = await db.products.find({"subcategory_id": subcategory_id}, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(500)
+async def list_subcategory_products(subcategory_id: str, request: Request, include_inactive: bool = False):
+    q = {"subcategory_id": subcategory_id}
+    if not await _show_all(request, include_inactive):
+        q = _merge(await _public_product_filter(), q)
+    items = await db.products.find(q, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(2000)
     return items
+
+
+def _search_filter(text: str) -> dict:
+    """Case-insensitive match of every word against name or description."""
+    words = [w for w in re.split(r"\s+", (text or "").strip()) if w][:8]
+    if not words:
+        return {}
+    return {"$and": [
+        {"$or": [
+            {"name": {"$regex": re.escape(w), "$options": "i"}},
+            {"description": {"$regex": re.escape(w), "$options": "i"}},
+        ]}
+        for w in words
+    ]}
 
 
 @api_router.get("/products")
 async def list_products(
+    request: Request,
     featured: Optional[bool] = None,
     category_id: Optional[str] = None,
     subcategory_id: Optional[str] = None,
     limit: int = 100,
+    q: Optional[str] = None,
+    ids: Optional[str] = None,
+    include_inactive: bool = False,
 ):
-    q = {}
+    query = {}
     if featured is not None:
-        q["featured"] = featured
+        query["featured"] = featured
     if category_id:
-        q["category_id"] = category_id
+        query["category_id"] = category_id
     if subcategory_id:
-        q["subcategory_id"] = subcategory_id
-    items = await db.products.find(q, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(limit)
+        query["subcategory_id"] = subcategory_id
+    if ids:
+        id_list = [i for i in ids.split(",") if i][:500]
+        query["id"] = {"$in": id_list}
+    query = _merge(query, _search_filter(q))
+    if not await _show_all(request, include_inactive):
+        query = _merge(await _public_product_filter(), query)
+    limit = max(1, min(limit, 5000))
+    items = await db.products.find(query, {"_id": 0}).sort([("sort_order", 1), ("created_at", 1)]).to_list(limit)
+    if ids:
+        # Preserve the caller's order (e.g. a curated collection)
+        order = {pid: i for i, pid in enumerate(ids.split(","))}
+        items.sort(key=lambda p: order.get(p["id"], 10**9))
     return items
 
 
+@api_router.get("/products/page")
+async def page_products(
+    request: Request,
+    skip: int = 0,
+    limit: int = 24,
+    q: Optional[str] = None,
+    category_id: Optional[str] = None,
+    sort: str = "default",
+):
+    """Paginated catalogue + full-catalogue search for the storefront."""
+    query = {}
+    if category_id:
+        query["category_id"] = category_id
+    query = _merge(query, _search_filter(q))
+    query = _merge(await _public_product_filter(), query)
+    limit = max(1, min(limit, 100))
+    skip = max(0, skip)
+    total = await db.products.count_documents(query)
+    if q and q.strip() and sort == "default":
+        # Relevance: products whose NAME contains the whole phrase come first,
+        # then other name matches, then description-only matches.
+        phrase = re.escape(q.strip()[:100])
+        first_word = re.escape(q.strip().split()[0][:50])
+        pipeline = [
+            {"$match": query},
+            {"$addFields": {"_rank": {"$cond": [
+                {"$regexMatch": {"input": "$name", "regex": phrase, "options": "i"}}, 0,
+                {"$cond": [{"$regexMatch": {"input": "$name", "regex": first_word, "options": "i"}}, 1, 2]}]}}},
+            {"$sort": {"_rank": 1, "sort_order": 1, "created_at": 1}},
+            {"$skip": skip}, {"$limit": limit},
+            {"$project": {"_id": 0, "_rank": 0}},
+        ]
+        items = await db.products.aggregate(pipeline).to_list(limit)
+    else:
+        items = await db.products.find(query, {"_id": 0}).sort(PRODUCT_SORTS.get(sort, PRODUCT_SORTS["default"])).skip(skip).to_list(limit)
+    return {"items": items, "total": total, "skip": skip, "limit": limit}
+
+
 @api_router.get("/products/slug/{slug}")
-async def get_product_by_slug(slug: str):
+async def get_product_by_slug(slug: str, request: Request, include_inactive: bool = False):
     item = await db.products.find_one({"slug": slug}, {"_id": 0})
-    if not item:
+    if not item or (item.get("status") == "inactive" and not await _show_all(request, include_inactive)):
         raise HTTPException(status_code=404, detail="Product not found")
     return item
 
 
 @api_router.get("/products/{product_id}")
-async def get_product(product_id: str):
+async def get_product(product_id: str, request: Request, include_inactive: bool = False):
     item = await db.products.find_one({"id": product_id}, {"_id": 0})
-    if not item:
+    if not item or (item.get("status") == "inactive" and not await _show_all(request, include_inactive)):
         raise HTTPException(status_code=404, detail="Product not found")
     return item
 
@@ -650,6 +830,7 @@ async def delete_slider(slider_id: str, admin=Depends(get_current_admin)):
 
 @api_router.post("/admin/categories")
 async def create_category(payload: CategoryIn, admin=Depends(get_current_admin)):
+    _invalidate_hidden_cache()
     doc = payload.model_dump()
     doc["id"] = str(uuid.uuid4())
     doc["created_at"] = datetime.now(timezone.utc).isoformat()
@@ -660,6 +841,7 @@ async def create_category(payload: CategoryIn, admin=Depends(get_current_admin))
 
 @api_router.put("/admin/categories/{category_id}")
 async def update_category(category_id: str, payload: CategoryIn, admin=Depends(get_current_admin)):
+    _invalidate_hidden_cache()
     res = await db.categories.update_one({"id": category_id}, {"$set": payload.model_dump()})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Category not found")
@@ -669,6 +851,7 @@ async def update_category(category_id: str, payload: CategoryIn, admin=Depends(g
 
 @api_router.delete("/admin/categories/{category_id}")
 async def delete_category(category_id: str, admin=Depends(get_current_admin)):
+    _invalidate_hidden_cache()
     res = await db.categories.delete_one({"id": category_id})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Category not found")
@@ -682,6 +865,7 @@ async def delete_category(category_id: str, admin=Depends(get_current_admin)):
 
 @api_router.post("/admin/subcategories")
 async def create_subcategory(payload: SubcategoryIn, admin=Depends(get_current_admin)):
+    _invalidate_hidden_cache()
     doc = payload.model_dump()
     doc["id"] = str(uuid.uuid4())
     doc["created_at"] = datetime.now(timezone.utc).isoformat()
@@ -692,6 +876,7 @@ async def create_subcategory(payload: SubcategoryIn, admin=Depends(get_current_a
 
 @api_router.put("/admin/subcategories/{subcategory_id}")
 async def update_subcategory(subcategory_id: str, payload: SubcategoryIn, admin=Depends(get_current_admin)):
+    _invalidate_hidden_cache()
     res = await db.subcategories.update_one({"id": subcategory_id}, {"$set": payload.model_dump()})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Subcategory not found")
@@ -701,6 +886,7 @@ async def update_subcategory(subcategory_id: str, payload: SubcategoryIn, admin=
 
 @api_router.delete("/admin/subcategories/{subcategory_id}")
 async def delete_subcategory(subcategory_id: str, admin=Depends(get_current_admin)):
+    _invalidate_hidden_cache()
     res = await db.subcategories.delete_one({"id": subcategory_id})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Subcategory not found")
@@ -865,8 +1051,8 @@ def make_slug(name: str) -> str:
 
 
 @api_router.get("/corporate-categories")
-async def list_corporate_categories(homepage_only: bool = False):
-    q = {"active": True}
+async def list_corporate_categories(request: Request, homepage_only: bool = False, include_inactive: bool = False):
+    q = {} if await _show_all(request, include_inactive) else {"active": True}
     if homepage_only:
         q["show_on_homepage"] = True
     docs = await db.corporate_categories.find(q, {"_id": 0}).sort("order", 1).to_list(50)
@@ -921,8 +1107,8 @@ async def reorder_corporate_category(cat_id: str, order: int, admin=Depends(get_
 # ---------- Public: Collections ----------
 
 @api_router.get("/collections")
-async def list_collections(type: Optional[str] = None):
-    q = {"active": True}
+async def list_collections(request: Request, type: Optional[str] = None, include_inactive: bool = False):
+    q = {} if await _show_all(request, include_inactive) else {"active": True}
     if type:
         q["type"] = type
     docs = await db.collections.find(q, {"_id": 0}).sort("order", 1).to_list(50)
@@ -1126,6 +1312,12 @@ async def startup_event():
     await db.sliders.create_index("id", unique=True)
     await db.settings.create_index("key", unique=True)
     await db.gallery.create_index("section")
+    await db.products.create_index("status")
+    await db.products.create_index([("sort_order", 1), ("created_at", 1)])
+    try:
+        await ensure_extension_indexes()
+    except Exception:
+        logger.exception("Could not create extension indexes")
 
     # Seed admin
     existing = await db.admins.find_one({"username": ADMIN_USERNAME})
@@ -1192,6 +1384,16 @@ async def startup_event():
 async def shutdown_db_client():
     client.close()
 
+
+# ---------- Feature extensions (customisation requests, AI, popular products) ----------
+import sys  # noqa: E402
+if str(ROOT_DIR) not in sys.path:  # works whether started from backend/ or the repo root
+    sys.path.insert(0, str(ROOT_DIR))
+from extensions import register as register_extensions  # noqa: E402
+
+ensure_extension_indexes = register_extensions(
+    api_router, db, get_current_admin, put_object, _public_product_filter, APP_NAME, CLOUDINARY_ENABLED
+)
 
 app.include_router(api_router)
 

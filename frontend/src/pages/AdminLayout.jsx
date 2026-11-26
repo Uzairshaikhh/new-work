@@ -1,10 +1,23 @@
+import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { LayoutDashboard, Images, FolderTree, Package, Settings, LogOut, HelpCircle, GalleryHorizontal, Layers, Megaphone, Phone, Building2 } from "lucide-react";
+import { api } from "../lib/api";
+import { LayoutDashboard, Images, FolderTree, Package, Settings, LogOut, HelpCircle, GalleryHorizontal, Layers, Megaphone, Phone, Building2, ClipboardList, Star, Cpu, Wand2 } from "lucide-react";
 
 const AdminLayout = () => {
   const { admin, checking, logout } = useAuth();
   const navigate = useNavigate();
+  const [unread, setUnread] = useState(0);
+
+  // Lightweight unread counter for customisation requests (admin only, tab visible only)
+  useEffect(() => {
+    if (!admin) return;
+    const poll = () => document.visibilityState === "visible" &&
+      api.get("/admin/customization/summary").then((r) => setUnread(r.data.unread || 0)).catch(() => {});
+    poll();
+    const t = setInterval(poll, 60000);
+    return () => clearInterval(t);
+  }, [admin]);
 
   if (checking) return (
     <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
@@ -22,9 +35,13 @@ const AdminLayout = () => {
   { to: "/admin-x9k2l-secret/faqs", icon: HelpCircle, label: "FAQs" },
   { to: "/admin-x9k2l-secret/gallery", icon: GalleryHorizontal, label: "Gallery" },
   { to: "/admin-x9k2l-secret/collections", icon: Layers, label: "Collections" },
+  { to: "/admin-x9k2l-secret/requests", icon: ClipboardList, label: "Custom Requests", badge: unread },
   { to: "/admin-x9k2l-secret/callbacks", icon: Phone, label: "Callbacks" },
   { to: "/admin-x9k2l-secret/corporate", icon: Building2, label: "Corporate" },
+  { to: "/admin-x9k2l-secret/popular-products", icon: Star, label: "Popular Products" },
   { to: "/admin-x9k2l-secret/popup", icon: Megaphone, label: "Popup" },
+  { to: "/admin-x9k2l-secret/ai-control", icon: Cpu, label: "AI Control" },
+  { to: "/admin-x9k2l-secret/ai-tools", icon: Wand2, label: "AI Tools" },
   { to: "/admin-x9k2l-secret/settings", icon: Settings, label: "Settings" },
 ];
 
@@ -60,10 +77,15 @@ const AdminLayout = () => {
                       : "text-neutral-400 hover:text-white border-l-2 border-transparent"
                   }`
                 }
-                data-testid={`admin-nav-${it.label.toLowerCase()}`}
+                data-testid={`admin-nav-${it.label.toLowerCase().replace(/ /g, "-")}`}
               >
                 <Icon size={16} strokeWidth={1.4} />
                 {it.label}
+                {it.badge > 0 && (
+                  <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#0a0a0d] text-[9px] font-bold flex items-center justify-center tracking-normal">
+                    {it.badge > 99 ? "99+" : it.badge}
+                  </span>
+                )}
               </NavLink>
             );
           })}

@@ -28,9 +28,8 @@ const CorporateCategoryPage = () => {
         if (!mounted) return;
         setCat(r.data);
         if (r.data.product_ids?.length > 0) {
-          const allRes = await api.get("/products?limit=1000").catch(() => ({ data: [] }));
-          const filtered = allRes.data.filter((p) => r.data.product_ids.includes(p.id));
-          if (mounted) setProducts(filtered);
+          const res = await api.get("/products", { params: { ids: r.data.product_ids.join(","), limit: 500 } }).catch(() => ({ data: [] }));
+          if (mounted) setProducts(res.data);
         }
       })
       .catch(() => {})

@@ -24,7 +24,7 @@ const AdminSubcategories = () => {
   const [selected, setSelected] = useState(new Set());
 
   const load = () =>
-    Promise.all([api.get("/subcategories"), api.get("/categories")])
+    Promise.all([api.get("/subcategories?include_inactive=true"), api.get("/categories?include_inactive=true")])
       .then(([s, c]) => {
         setItems(s.data);
         setCategories(c.data);

@@ -12,7 +12,8 @@ const empty = {
   description: "",
   price: "",
   moq: 1,
-  bulk_pricing: [{ qty: 100, price: "₹120" }],
+  bulk_pricing: [{ qty: "100", price: "₹120" }],
+  status: "active",
   image_url: "",
   video_url: "",
   images: [],
@@ -32,9 +33,9 @@ const AdminProducts = () => {
 
  const load = () =>
   Promise.all([
-    api.get("/products?limit=1000"),
-    api.get("/categories"),
-    api.get("/subcategories")
+    api.get("/products?limit=5000&include_inactive=true"),
+    api.get("/categories?include_inactive=true"),
+    api.get("/subcategories?include_inactive=true")
   ])
   .then(([p, c, s]) => {
     setItems(p.data);
@@ -207,7 +208,7 @@ const catName = (id) => categories.find((c) => c.id === id)?.name || "—";
                 {p.image_url && <img src={resolveMedia(p.image_url)} alt={p.name} className="w-full h-full object-cover" />}
               </div>
               <div className="flex-1 p-5 flex flex-col">
-                <div className="eyebrow text-[9px]">{catName(p.category_id)}{p.featured && " · Featured"}</div>
+                <div className="eyebrow text-[9px]">{catName(p.category_id)}{p.featured && " · Featured"}{p.status === "inactive" && <span className="text-red-400"> · Hidden</span>}</div>
                 <h3 className="font-display text-lg text-white mt-2 line-clamp-2">{p.name}</h3>
                 <p className="text-xs text-neutral-400 mt-2 line-clamp-2">{p.description}</p>
                 <div className="mt-auto pt-3 flex gap-2">
@@ -319,7 +320,7 @@ const catName = (id) => categories.find((c) => c.id === id)?.name || "—";
         value={tier.qty}
         onChange={(e) => {
           const updated = [...form.bulk_pricing];
-          updated[index].qty = Number(e.target.value);
+          updated[index].qty = e.target.value; // kept as text; backend also accepts numbers
 
           setForm({
             ...form,
@@ -394,6 +395,19 @@ const catName = (id) => categories.find((c) => c.id === id)?.name || "—";
                   <option value="bestseller">🟡 Bestseller</option>
                   <option value="trending">🟠 Trending</option>
                   <option value="premium">🟣 Premium</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="eyebrow block mb-3">Visibility</label>
+                <select
+                  value={form.status || "active"}
+                  onChange={(e) => setForm({ ...form, status: e.target.value })}
+                  className="w-full bg-[#0a0a0a] border border-[#D4AF37]/20 focus:border-[#D4AF37] outline-none px-4 py-3 text-white font-light"
+                  data-testid="product-status-select"
+                >
+                  <option value="active">Active — shown on website</option>
+                  <option value="inactive">Inactive — hidden from website</option>
                 </select>
               </div>
 

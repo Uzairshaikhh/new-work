@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { Images, FolderTree, Package, HelpCircle, GalleryHorizontal, MessageCircle, Phone, Eye, Layers, PhoneCall } from "lucide-react";
 
@@ -27,15 +28,18 @@ const StatCard = ({ icon: Icon, label, value, sub, testid }) => (
 const AdminDashboard = () => {
   const [stats, setStats] = useState({ categories: 0, products: 0, sliders: 0, faqs: 0, gallery: 0 });
   const [analytics, setAnalytics] = useState(null);
+  const [requests, setRequests] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     Promise.all([
       api.get("/admin/stats"),
       api.get("/admin/analytics").catch(() => ({ data: null })),
-    ]).then(([s, a]) => {
+      api.get("/admin/customization/summary").catch(() => ({ data: null })),
+    ]).then(([s, a, r]) => {
       setStats(s.data);
       setAnalytics(a.data);
+      setRequests(r.data);
     }).catch(() => {}).finally(() => setLoading(false));
   }, []);
 
@@ -69,6 +73,30 @@ const AdminDashboard = () => {
           ))}
         </div>
       </section>
+
+      {/* Customisation requests */}
+      {requests && (
+        <section className="mb-10">
+          <div className="flex items-center justify-between mb-4">
+            <div className="text-[9px] uppercase tracking-[0.28em] text-neutral-500 font-semibold">Customer Customization Requests</div>
+            <Link to="/admin-x9k2l-secret/requests" className="text-[10px] uppercase tracking-[0.2em] text-[#D4AF37] hover:text-white">View all →</Link>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-[repeat(3,minmax(0,1fr))_2fr] gap-3">
+            <StatCard icon={Layers} label="Total open" value={requests.total} />
+            <StatCard icon={Eye} label="Unread" value={requests.unread} sub="New" />
+            <StatCard icon={PhoneCall} label="Status: New" value={requests.new} />
+            <div className="bg-[#0e0e0e] border border-[#D4AF37]/15 rounded-xl p-5">
+              <div className="text-[9px] uppercase tracking-[0.28em] text-neutral-500 font-semibold mb-3">Latest</div>
+              {requests.latest.length === 0 ? <p className="text-xs text-neutral-500">No requests yet.</p> : requests.latest.map((r) => (
+                <Link key={r.id} to={`/admin-x9k2l-secret/requests?id=${r.id}`} className="flex justify-between text-sm py-1.5 border-b border-[#D4AF37]/8 last:border-0 hover:text-[#D4AF37]">
+                  <span className="text-neutral-300 truncate">{!r.is_read && "● "}{r.reference_id} · {r.customer_name}</span>
+                  <span className="text-[10px] text-neutral-500 ml-3 whitespace-nowrap">{r.status.replace(/_/g, " ")}</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Analytics stats */}
       {analytics && (

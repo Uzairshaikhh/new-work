@@ -17,7 +17,7 @@ const BADGE_LABELS = {
   premium:    "Premium",
 };
 
-const ProductCard = ({ product, compact = false }) => {
+const ProductCard = ({ product, compact = false, showMeta = false }) => {
   const [imgLoaded, setImgLoaded] = useState(false);
 
   const waHref = waLink(
@@ -95,6 +95,14 @@ const ProductCard = ({ product, compact = false }) => {
             {product.name}
           </h3>
         </Link>
+
+        {/* Optional extra info (used only by the Popular Corporate Products carousel) */}
+        {showMeta && product.description && (
+          <p className="text-[11px] text-gray-400 leading-snug line-clamp-2 mb-1.5">{product.description}</p>
+        )}
+        {showMeta && product.moq > 0 && (
+          <div className="text-[10px] text-gray-500 mb-1.5">MOQ: <span className="text-white/70 font-semibold">{product.moq} pcs</span></div>
+        )}
 
         {product.price && (
           <div className="flex items-baseline gap-1 mb-2.5">

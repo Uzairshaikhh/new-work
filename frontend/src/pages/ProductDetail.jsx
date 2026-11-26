@@ -193,6 +193,16 @@ const ProductDetail = () => {
                 </a>
               </div>
 
+              {/* Customisation tools (open only on click) */}
+              <div className="flex flex-wrap gap-x-5 gap-y-2 mb-8 md:-mt-4 text-sm">
+                <Link to={`/branding-studio?product=${product.id}`} className="text-amber-brand hover:text-white transition-colors font-medium" data-testid="detail-branding-link">
+                  Preview your logo on this product →
+                </Link>
+                <Link to="/gift-box-designer" className="text-white/60 hover:text-amber-brand transition-colors">
+                  Build a custom gift box →
+                </Link>
+              </div>
+
               <div className="grid grid-cols-3 gap-3 mb-8">
                 {[
                   { icon: ShieldCheck, label: "GST Billing", sub: "Available" },

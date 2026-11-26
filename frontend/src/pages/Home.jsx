@@ -24,6 +24,7 @@ const SocialLinks = lazy(() => import("../components/SocialLinks"));
 const Testimonials = lazy(() => import("../components/Testimonials"));
 const CollectionsSection = lazy(() => import("../components/CollectionsSection"));
 const FAQ = lazy(() => import("../components/FAQ"));
+const PopularCorporateCarousel = lazy(() => import("../components/PopularCorporateCarousel"));
 
 const CACHE_KEY = "ag_home_v1";
 const readCache  = () => { try { return JSON.parse(localStorage.getItem(CACHE_KEY)); } catch { return null; } };
@@ -53,6 +54,7 @@ const Home = () => {
   const [categories, setCategories] = useState(cache?.categories || []);
   const [featured,   setFeatured]   = useState(cache?.featured   || []);
   const [settings,   setSettings]   = useState(cache?.settings   || null);
+  const [popular,    setPopular]    = useState(cache?.popular    || null);
   const [loading,    setLoading]    = useState(!cache);
 
   useSEO({
@@ -65,16 +67,22 @@ const Home = () => {
     Promise.all([
       api.get("/sliders"),
       api.get("/categories"),
-      api.get("/products?limit=5"),
+      // Featured section: products ticked "Show on homepage as featured" in admin.
+      // Falls back to the first 5 products if none are ticked, so it's never empty.
+      api.get("/products", { params: { featured: true, limit: 10 } })
+        .then((r) => (r.data.length ? r : api.get("/products?limit=5"))),
       api.get("/settings"),
+      // Independent section: if this fails the rest of the homepage still loads
+      api.get("/popular-corporate").catch(() => ({ data: null })),
     ])
-      .then(([s, c, p, st]) => {
+      .then(([s, c, p, st, pop]) => {
         if (!mounted) return;
         setSliders(s.data);
         setCategories(c.data);
         setFeatured(p.data);
         setSettings(st.data);
-        writeCache({ sliders: s.data, categories: c.data, featured: p.data, settings: st.data });
+        setPopular(pop.data);
+        writeCache({ sliders: s.data, categories: c.data, featured: p.data, settings: st.data, popular: pop.data });
       })
       .catch(() => {})
       .finally(() => mounted && setLoading(false));
@@ -135,7 +143,7 @@ const Home = () => {
             <div>
               <div className="eyebrow mb-2">Featured</div>
               <h2 className="font-display text-2xl md:text-3xl lg:text-4xl text-white leading-tight">
-                Popular Corporate Products
+                Featured Products
               </h2>
             </div>
             <Link
@@ -178,6 +186,13 @@ const Home = () => {
           </div>
         </div>
       </section>
+
+      {/* ── Popular Corporate Products (separate, admin-managed) ── */}
+      {popular?.enabled && popular.products?.length > 0 && (
+        <Suspense fallback={null}>
+          <PopularCorporateCarousel data={popular} />
+        </Suspense>
+      )}
 
       <Suspense fallback={null}>
         {/* ── Bulk Pricing + How to Order ─────────────── */}

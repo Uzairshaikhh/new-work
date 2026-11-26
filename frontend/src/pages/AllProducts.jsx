@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ChevronLeft, Search, X, ArrowUpDown } from "lucide-react";
 import { api } from "../lib/api";
@@ -10,19 +10,23 @@ import ScrollablePills from "../components/ScrollablePills";
 
 const PAGE_SIZE = 24;
 
-const CACHE_KEY = "ag_products_v1";
+// Only the first, unfiltered page is cached so repeat visits render instantly.
+const CACHE_KEY = "ag_products_v2";
 const readCache = () => { try { return JSON.parse(localStorage.getItem(CACHE_KEY)); } catch { return null; } };
 const writeCache = (data) => { try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch {} };
 
 const AllProducts = () => {
   const cache = readCache();
-  const [products, setProducts] = useState(cache?.products || []);
+  const [products, setProducts] = useState(cache?.items || []);
+  const [total, setTotal] = useState(cache?.total || 0);
   const [categories, setCategories] = useState(cache?.categories || []);
   const [loading, setLoading] = useState(!cache);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
   const [sortBy, setSortBy] = useState("default");
-  const [page, setPage] = useState(1);
   const [searchParams, setSearchParams] = useSearchParams();
+  const reqId = useRef(0);
 
   const activeCat = searchParams.get("category") || "";
 
@@ -33,43 +37,59 @@ const AllProducts = () => {
   });
 
   useEffect(() => {
-    let mounted = true;
-    Promise.all([api.get("/products?limit=500"), api.get("/categories")])
-      .then(([p, c]) => {
-        if (!mounted) return;
-        setProducts(p.data);
-        setCategories(c.data);
-        writeCache({ products: p.data, categories: c.data });
-      })
-      .catch(() => {})
-      .finally(() => mounted && setLoading(false));
-    return () => {
-      mounted = false;
-    };
+    api.get("/categories").then((c) => setCategories(c.data)).catch(() => {});
   }, []);
 
-  const filtered = useMemo(() => {
-    let list = products;
-    if (activeCat) list = list.filter((p) => p.category_id === activeCat);
-    if (query.trim()) {
-      const q = query.trim().toLowerCase();
-      list = list.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          (p.description || "").toLowerCase().includes(q)
-      );
-    }
-    if (sortBy === "az") list = [...list].sort((a, b) => a.name.localeCompare(b.name));
-    else if (sortBy === "za") list = [...list].sort((a, b) => b.name.localeCompare(a.name));
-    else if (sortBy === "newest") list = [...list].sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
-    return list;
-  }, [products, activeCat, query, sortBy]);
+  // Debounce typing so we don't hit the server on every keystroke
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(query.trim()), 300);
+    return () => clearTimeout(t);
+  }, [query]);
 
-  const visible = useMemo(() => filtered.slice(0, page * PAGE_SIZE), [filtered, page]);
-  const hasMore = visible.length < filtered.length;
+  const fetchPage = (skip) =>
+    api.get("/products/page", {
+      params: { skip, limit: PAGE_SIZE, sort: sortBy, q: debounced || undefined, category_id: activeCat || undefined },
+    });
+
+  // First page whenever filters change
+  useEffect(() => {
+    const id = ++reqId.current;
+    const isDefault = !debounced && !activeCat && sortBy === "default";
+    if (!(isDefault && cache)) setLoading(true);
+    fetchPage(0)
+      .then((r) => {
+        if (id !== reqId.current) return; // a newer request superseded this one
+        setProducts(r.data.items);
+        setTotal(r.data.total);
+        if (isDefault) writeCache({ items: r.data.items, total: r.data.total, categories });
+      })
+      .catch(() => {})
+      .finally(() => id === reqId.current && setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debounced, activeCat, sortBy]);
+
+  const loadMore = () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    const id = reqId.current;
+    fetchPage(products.length)
+      .then((r) => {
+        if (id !== reqId.current) return;
+        setProducts((prev) => {
+          const seen = new Set(prev.map((p) => p.id));
+          return [...prev, ...r.data.items.filter((p) => !seen.has(p.id))];
+        });
+        setTotal(r.data.total);
+      })
+      .catch(() => {})
+      .finally(() => setLoadingMore(false));
+  };
+
+  const filtered = products;
+  const visible = products;
+  const hasMore = products.length < total;
 
   const setCategory = (id) => {
-    setPage(1);
     if (id) setSearchParams({ category: id });
     else setSearchParams({});
   };
@@ -125,7 +145,7 @@ const AllProducts = () => {
             <ArrowUpDown size={12} className="text-gray-500" />
             <select
               value={sortBy}
-              onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
+              onChange={(e) => setSortBy(e.target.value)}
               className="bg-[#15151a] border border-[#d4af37]/20 rounded-full pl-2 pr-6 py-1.5 text-xs text-white focus:outline-none focus:border-amber-brand appearance-none cursor-pointer"
             >
               <option value="default">Default</option>
@@ -193,7 +213,7 @@ const AllProducts = () => {
           ) : (
             <>
               <p className="text-[11px] text-gray-600 mb-4 uppercase tracking-wider">
-                {filtered.length} product{filtered.length !== 1 ? "s" : ""}
+                {total} product{total !== 1 ? "s" : ""}
               </p>
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
                 {visible.map((p) => (
@@ -203,10 +223,11 @@ const AllProducts = () => {
               {hasMore && (
                 <div className="text-center mt-10">
                   <button
-                    onClick={() => setPage((prev) => prev + 1)}
-                    className="btn-amber !py-2.5 !px-8 !text-sm"
+                    onClick={loadMore}
+                    disabled={loadingMore}
+                    className="btn-amber !py-2.5 !px-8 !text-sm disabled:opacity-60"
                   >
-                    Load More ({filtered.length - visible.length} remaining)
+                    {loadingMore ? "Loading…" : `Load More (${total - visible.length} remaining)`}
                   </button>
                 </div>
               )}

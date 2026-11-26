@@ -76,6 +76,7 @@ const Navbar = () => {
     { to: "/products", label: "Products", hash: null },
     { to: "/gallery", label: "Gallery", hash: null },
     { to: "/corporate", label: "Corporate", hash: null },
+    { to: "/gifting-tools", label: "Gifting Tools", hash: null },
     { to: "/", label: "Contact", hash: "contact" },
   ];
 
@@ -125,7 +126,7 @@ const Navbar = () => {
           </Link>
 
           {/* Desktop nav */}
-          <nav className="hidden lg:flex items-center gap-6">
+          <nav className="hidden xl:flex items-center gap-6">
             {links.map((l) => (
               <a
                 key={l.label}
@@ -209,13 +210,13 @@ const Navbar = () => {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="nav-bulk-order-btn"
-              className="btn-amber hidden md:inline-flex !py-2 !px-4 !text-xs !rounded-lg"
+              className="btn-amber !hidden md:!inline-flex !py-2 !px-4 !text-xs !rounded-lg"
             >
               Get Bulk Quote
             </a>
 
             <button
-              className="lg:hidden w-9 h-9 flex items-center justify-center rounded-lg border border-[#d4af37]/15 text-white/80 hover:border-[#d4af37]/40 hover:text-white transition-all"
+              className="xl:hidden w-9 h-9 flex items-center justify-center rounded-lg border border-[#d4af37]/15 text-white/80 hover:border-[#d4af37]/40 hover:text-white transition-all"
               onClick={() => setMobileOpen(!mobileOpen)}
               aria-label="Toggle menu"
               data-testid="mobile-menu-toggle"
@@ -231,7 +232,7 @@ const Navbar = () => {
       {/* Mobile menu */}
       {mobileOpen && (
         <div
-          className="lg:hidden glass-dark border-b border-[#d4af37]/12 px-5 py-4 space-y-1 max-h-[80vh] overflow-y-auto animate-fade-down"
+          className="xl:hidden glass-dark border-b border-[#d4af37]/12 px-5 py-4 space-y-1 max-h-[80vh] overflow-y-auto animate-fade-down"
           data-testid="mobile-menu"
         >
           {links.map((l) => (

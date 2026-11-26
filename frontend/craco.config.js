@@ -67,13 +67,15 @@ let webpackConfig = {
               ui: {
                 test: /[\\/]node_modules[\\/](lucide-react|sonner|embla-carousel)[\\/]/,
                 name: "vendor-ui",
-                chunks: "all",
+                // "initial": only icons/UI used on first paint go in this always-loaded
+                // chunk; icons used only by lazy pages (admin, tools) stay in those pages.
+                chunks: "initial",
                 priority: 30,
               },
               vendors: {
                 test: /[\\/]node_modules[\\/]/,
                 name: "vendor",
-                chunks: "all",
+                chunks: "initial", // lazy-only libraries stay with the lazy pages that use them
                 priority: 10,
               },
             },

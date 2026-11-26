@@ -8,6 +8,7 @@ const NAV_LINKS = [
   { label: "Gallery", to: "/gallery" },
   { label: "Collections", to: "/collections" },
   { label: "Corporate Gifting", to: "/corporate" },
+  { label: "Gifting Tools", to: "/gifting-tools" },
   { label: "Contact", to: "/#contact" },
 ];
 

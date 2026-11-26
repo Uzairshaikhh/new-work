@@ -23,7 +23,7 @@ const AdminCollections = () => {
   const [prodSearch, setProdSearch] = useState("");
 
   const load = () =>
-    Promise.all([api.get("/collections"), api.get("/products?limit=1000")])
+    Promise.all([api.get("/collections?include_inactive=true"), api.get("/products?limit=5000")])
       .then(([c, p]) => { setItems(c.data); setAllProducts(p.data); })
       .finally(() => setLoading(false));
 

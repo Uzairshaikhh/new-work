@@ -42,6 +42,18 @@ const AdminCorporate = lazy(() => import("@/pages/admin/AdminCorporate"));
 
 const CorporateCategoryPage = lazy(() => import("@/pages/CorporateCategoryPage"));
 
+// Gifting tools (each is its own lazy chunk - nothing loads until visited)
+const GiftingTools = lazy(() => import("@/pages/GiftingTools"));
+const GiftBoxDesigner = lazy(() => import("@/pages/GiftBoxDesigner"));
+const BrandingStudio = lazy(() => import("@/pages/BrandingStudio"));
+const VisualSearch = lazy(() => import("@/pages/VisualSearch"));
+const GiftingCalendar = lazy(() => import("@/pages/GiftingCalendar"));
+
+const AdminCustomization = lazy(() => import("@/pages/admin/AdminCustomization"));
+const AdminPopularProducts = lazy(() => import("@/pages/admin/AdminPopularProducts"));
+const AdminAIControl = lazy(() => import("@/pages/admin/AdminAIControl"));
+const AdminAITools = lazy(() => import("@/pages/admin/AdminAITools"));
+
 const AdminLoader = () => (
   <div className="min-h-screen bg-[#0a0a0a] flex items-center justify-center">
     <div className="w-8 h-8 rounded-full border-2 border-[#d4af37]/25 border-t-[#d4af37] animate-spin" />
@@ -120,6 +132,11 @@ function App() {
             <Route path="/corporate/:slug" element={<Suspense fallback={null}><CorporateCategoryPage /></Suspense>} />
             <Route path="/collections" element={<Suspense fallback={null}><Collections /></Suspense>} />
             <Route path="/collections/:id" element={<Suspense fallback={null}><CollectionView /></Suspense>} />
+            <Route path="/gifting-tools" element={<Suspense fallback={null}><GiftingTools /></Suspense>} />
+            <Route path="/gift-box-designer" element={<Suspense fallback={null}><GiftBoxDesigner /></Suspense>} />
+            <Route path="/branding-studio" element={<Suspense fallback={null}><BrandingStudio /></Suspense>} />
+            <Route path="/visual-search" element={<Suspense fallback={null}><VisualSearch /></Suspense>} />
+            <Route path="/gifting-calendar" element={<Suspense fallback={null}><GiftingCalendar /></Suspense>} />
             <Route path="/admin-x9k2l-secret">
               <Route index element={<Suspense fallback={<AdminLoader />}><AdminLogin /></Suspense>} />
               <Route element={<Suspense fallback={<AdminLoader />}><AdminLayout /></Suspense>}>
@@ -135,6 +152,10 @@ function App() {
                 <Route path="callbacks" element={<Suspense fallback={<AdminLoader />}><AdminCallbacks /></Suspense>} />
                 <Route path="corporate" element={<Suspense fallback={<AdminLoader />}><AdminCorporate /></Suspense>} />
                 <Route path="settings" element={<Suspense fallback={<AdminLoader />}><AdminSettings /></Suspense>} />
+                <Route path="requests" element={<Suspense fallback={<AdminLoader />}><AdminCustomization /></Suspense>} />
+                <Route path="popular-products" element={<Suspense fallback={<AdminLoader />}><AdminPopularProducts /></Suspense>} />
+                <Route path="ai-control" element={<Suspense fallback={<AdminLoader />}><AdminAIControl /></Suspense>} />
+                <Route path="ai-tools" element={<Suspense fallback={<AdminLoader />}><AdminAITools /></Suspense>} />
               </Route>
             </Route>
             <Route path="*" element={<Suspense fallback={null}><NotFound /></Suspense>} />
