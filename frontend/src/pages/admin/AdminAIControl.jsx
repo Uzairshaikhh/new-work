@@ -77,6 +77,8 @@ const AdminAIControl = () => {
   const [s, setS] = useState(null);
   const [usage, setUsage] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState(null);
 
   const load = () => Promise.all([api.get("/admin/ai/settings"), api.get("/admin/ai/usage")])
     .then(([a, b]) => { setS(a.data); setUsage(b.data); }).catch(() => toast.error("Could not load AI settings"));
@@ -188,7 +190,23 @@ const AdminAIControl = () => {
             <label className="flex gap-3 items-center text-sm text-neutral-300 cursor-pointer">
               <input type="checkbox" checked={g.enabled} onChange={(e) => setG("enabled", e.target.checked)} className="accent-[#D4AF37]" /> Use Gemini to phrase answers
             </label>
-            <button onClick={() => save(s)} disabled={saving} className="btn-gold !py-2 !px-5 !text-[10px]">{saving ? "Saving…" : "Save Gemini settings"}</button>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => save(s)} disabled={saving} className="btn-gold !py-2 !px-5 !text-[10px]">{saving ? "Saving…" : "Save Gemini settings"}</button>
+              <button disabled={testing} onClick={async () => {
+                  setTesting(true); setTestResult(null);
+                  try { const { data } = await api.post("/admin/ai/test-gemini"); setTestResult(data); load(); }
+                  catch { setTestResult({ ok: false, message: "Could not run the test." }); }
+                  finally { setTesting(false); }
+                }} className="btn-ghost-gold !py-2 !px-4 !text-[10px]" data-testid="test-gemini-btn">
+                {testing ? <Loader2 size={12} className="animate-spin" /> : null} Test connection
+              </button>
+            </div>
+            <p className="text-[10px] text-neutral-600">Save first, then test. The test uses 1 request from today's cap.</p>
+            {testResult && (
+              <div className={`text-xs p-3 border ${testResult.ok ? "border-emerald-700 text-emerald-300 bg-emerald-900/10" : "border-red-900 text-red-300 bg-red-900/10"}`}>
+                {testResult.ok ? "✓ " : "✗ "}{testResult.message}
+              </div>
+            )}
             <p className="text-[11px] text-neutral-500">Privacy: only anonymised requirement text and product names are sent (no names, phone numbers, emails or images). On Google's free tier, inputs may be used to improve Google products.</p>
           </div>
           <ColourIndexBuilder />

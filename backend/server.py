@@ -326,6 +326,30 @@ class ProductIn(BaseModel):
     badge: Optional[str] = ""
     status: Optional[str] = "active"
     sort_order: int = 0
+    # Where a customer's logo goes in the Branding Studio mockup:
+    # {"image": <url of the product photo>, "corners": [[x,y] x4 as 0-1 fractions], "effect": "print"|...}
+    branding_area: Optional[dict] = None
+
+    @field_validator("branding_area", mode="before")
+    @classmethod
+    def _check_branding_area(cls, v):
+        if not v:
+            return None
+        if not isinstance(v, dict):
+            raise ValueError("branding_area must be an object")
+        corners = v.get("corners")
+        if not (isinstance(corners, list) and len(corners) == 4):
+            raise ValueError("branding_area needs 4 corners")
+        clean = []
+        for pt in corners:
+            if not (isinstance(pt, (list, tuple)) and len(pt) == 2):
+                raise ValueError("each corner must be [x, y]")
+            x, y = float(pt[0]), float(pt[1])
+            clean.append([round(min(max(x, -0.2), 1.2), 4), round(min(max(y, -0.2), 1.2), 4)])
+        effects = {"print", "engrave_dark", "engrave_light", "emboss", "foil_gold", "foil_silver"}
+        return {"image": str(v.get("image") or "")[:1000], "corners": clean,
+                "effect": v.get("effect") if v.get("effect") in effects else "print",
+                "ai_suggested": bool(v.get("ai_suggested")), "surface": str(v.get("surface") or "")[:80]}
 
 
 # ---------- Public Endpoints ----------

@@ -3,6 +3,8 @@ import { api, resolveMedia } from "../../lib/api";
 import { Plus, Pencil, Trash2, X, Search, Copy } from "lucide-react";
 import { toast } from "sonner";
 import FileUploader from "../../components/FileUploader";
+import LogoMockupEditor from "../../components/LogoMockupEditor";
+import { defaultCorners } from "../../lib/mockup";
 
 
 const empty = {
@@ -30,6 +32,17 @@ const AdminProducts = () => {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(empty);
   const [query, setQuery] = useState("");
+  const [areaEdit, setAreaEdit] = useState(null); // logo-area editor state while open
+  const [detecting, setDetecting] = useState(false);
+  const detectArea = async () => {
+    setDetecting(true);
+    try {
+      const { data } = await api.post("/admin/ai/detect-logo-area", { image: areaEdit.image });
+      setAreaEdit({ ...areaEdit, corners: data.corners, effect: data.effect || areaEdit.effect, ai_suggested: true, surface: data.surface });
+      toast.success(`AI placed the logo${data.surface ? ` on: ${data.surface}` : ""}. Adjust if needed.`);
+    } catch (e) { toast.error(e?.response?.data?.detail || "AI detection failed"); }
+    finally { setDetecting(false); }
+  };
 
  const load = () =>
   Promise.all([
@@ -383,6 +396,27 @@ const catName = (id) => categories.find((c) => c.id === id)?.name || "—";
 
               <FileUploader value={form.video_url} onChange={(v) => setForm({ ...form, video_url: v })} label="Video (optional)" accept="video/*" testid="product-video" />
 
+              <div className="border border-[#D4AF37]/15 p-4">
+                <label className="eyebrow block mb-2">Logo position for Branding Studio</label>
+                <p className="text-xs text-neutral-500 mb-3">
+                  {form.branding_area
+                    ? (form.branding_area.ai_suggested ? "Set by AI ✨ — please check it looks right." : "Set ✓ — customers' logos appear in this area automatically.")
+                    : "Not set — AI will suggest a position the first time a customer opens this product (if Gemini is on), otherwise it starts in the centre."}
+                </p>
+                <div className="flex gap-2">
+                  <button type="button" disabled={!form.image_url}
+                    onClick={() => setAreaEdit(form.branding_area
+                      ? { ...form.branding_area, opacity: 1 }
+                      : { image: form.image_url, corners: defaultCorners(2.6), effect: "print", opacity: 1 })}
+                    className="btn-ghost-gold !py-2 !px-3 !text-[10px] disabled:opacity-40" data-testid="set-logo-area-btn">
+                    {form.branding_area ? "Edit logo position" : "Set logo position"}
+                  </button>
+                  {form.branding_area && (
+                    <button type="button" onClick={() => setForm({ ...form, branding_area: null })} className="btn-ghost-gold !py-2 !px-3 !text-[10px] !text-red-400 !border-red-900">Clear</button>
+                  )}
+                </div>
+              </div>
+
               <div>
                 <label className="eyebrow block mb-3">Product Badge</label>
                 <select
@@ -424,6 +458,28 @@ const catName = (id) => categories.find((c) => c.id === id)?.name || "—";
                 <button type="button" onClick={close} className="btn-ghost-gold">Cancel</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {areaEdit && (
+        <div className="fixed inset-0 z-[60] bg-black/85 flex items-center justify-center p-6 overflow-y-auto" data-testid="logo-area-modal">
+          <div className="bg-[#0a0a0a] border border-[#D4AF37]/25 max-w-xl w-full p-8 my-auto">
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="font-display text-2xl text-white">Logo position</h2>
+              <button onClick={() => setAreaEdit(null)} className="text-neutral-400 hover:text-white"><X size={20} /></button>
+            </div>
+            <p className="text-xs text-neutral-500 mb-5">Pick the clearest photo, then drag the 4 gold corners onto the exact surface where a logo is printed (e.g. the diary cover or the front of one bottle). Choose the usual finish for this product.</p>
+            <button type="button" onClick={detectArea} disabled={detecting} className="btn-ghost-gold !py-2 !px-4 !text-[10px] mb-4" data-testid="detect-logo-area-btn">
+              {detecting ? "Detecting…" : "✨ Detect with AI"}
+            </button>
+            <LogoMockupEditor admin images={[form.image_url, ...(form.images || [])]} value={areaEdit} onChange={setAreaEdit} />
+            <div className="flex gap-3 pt-6">
+              <button type="button" className="btn-gold flex-1" data-testid="save-logo-area"
+                onClick={() => { setForm({ ...form, branding_area: { image: areaEdit.image, corners: areaEdit.corners, effect: areaEdit.effect, ai_suggested: false } }); setAreaEdit(null); toast.info("Logo position set — click Save Changes to keep it"); }}>
+                Use this position
+              </button>
+              <button type="button" onClick={() => setAreaEdit(null)} className="btn-ghost-gold">Cancel</button>
+            </div>
           </div>
         </div>
       )}

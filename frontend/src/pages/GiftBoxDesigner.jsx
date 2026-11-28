@@ -5,10 +5,18 @@ import ProductPicker from "../components/ProductPicker";
 import RequestSubmitForm from "../components/RequestSubmitForm";
 import { resolveMedia } from "../lib/api";
 import { validateImageFile, loadImage, canvasToBlob } from "../lib/customization";
+import { renderMockup, SIZE } from "../lib/mockup";
 
 const PACKAGING = ["Premium Black Box", "Kraft Eco Box", "Wooden Box", "Gift Bag", "Tin Box", "Custom (describe in notes)"];
 const BOX_COLOURS = { "Premium Black Box": "#141418", "Kraft Eco Box": "#b08a5a", "Wooden Box": "#7a5232", "Gift Bag": "#1d2a4a", "Tin Box": "#9aa0a6", "Custom (describe in notes)": "#202028" };
 const MAX_ITEMS = 8;
+// how a logo is usually finished on each packaging type
+const LID_FINISH = { "Premium Black Box": "foil_gold", "Kraft Eco Box": "engrave_dark", "Wooden Box": "engrave_dark", "Gift Bag": "foil_silver", "Tin Box": "engrave_light", "Custom (describe in notes)": "print" };
+const shade = (hex, k) => {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (v) => Math.max(0, Math.min(255, Math.round(v * k))).toString(16).padStart(2, "0");
+  return `#${ch((n >> 16) & 255)}${ch((n >> 8) & 255)}${ch(n & 255)}`;
+};
 const priceNum = (p) => { const m = String(p || "").match(/(\d[\d,]*(?:\.\d+)?)/); return m ? parseFloat(m[1].replace(/,/g, "")) : null; };
 
 const GiftBoxDesigner = () => {
@@ -40,7 +48,8 @@ const GiftBoxDesigner = () => {
   };
   useEffect(() => () => logo?.url && URL.revokeObjectURL(logo.url), [logo]);
 
-  // Browser-side composition of the REAL product images (not AI-generated).
+  // Browser-side preview: the box lid with the customer's logo finished to suit the packaging,
+  // beside the REAL catalogue photos of what goes inside (not AI-generated).
   useEffect(() => {
     let cancelled = false;
     const draw = async () => {
@@ -50,53 +59,78 @@ const GiftBoxDesigner = () => {
       const W = 1200, H = 900;
       c.width = W; c.height = H;
       ctx.fillStyle = "#0a0a0d"; ctx.fillRect(0, 0, W, H);
-      // box
-      const bx = 80, by = 120, bw = W - 160, bh = 620;
-      ctx.fillStyle = BOX_COLOURS[packaging] || "#141418";
-      ctx.fillRect(bx, by, bw, bh);
-      ctx.strokeStyle = "#d4af37"; ctx.lineWidth = 4; ctx.strokeRect(bx, by, bw, bh);
-      ctx.fillStyle = "#d4af37"; ctx.font = "600 26px Outfit, sans-serif"; ctx.textAlign = "left";
-      ctx.fillText(packaging.toUpperCase(), bx, by - 24);
-      const n = items.length;
-      if (n === 0) {
-        ctx.fillStyle = "rgba(255,255,255,0.45)"; ctx.font = "28px Outfit, sans-serif"; ctx.textAlign = "center";
-        ctx.fillText("Add products to see your gift box", W / 2, by + bh / 2);
-      } else {
-        const cols = n <= 2 ? n : n <= 4 ? 2 : n <= 6 ? 3 : 4;
-        const rows = Math.ceil(n / cols);
-        const pad = 24, cw = (bw - pad * (cols + 1)) / cols, ch = (bh - pad * (rows + 1)) / rows;
-        const imgs = await Promise.all(items.map((i) => loadImage(resolveMedia(i.product.image_url, 500))));
-        if (cancelled) return;
-        imgs.forEach((img, k) => {
-          const x = bx + pad + (k % cols) * (cw + pad), y = by + pad + Math.floor(k / cols) * (ch + pad);
-          ctx.fillStyle = "#ffffff"; ctx.fillRect(x, y, cw, ch);
-          if (img) {
-            const s = Math.min(cw / img.width, ch / img.height);
-            ctx.drawImage(img, x + (cw - img.width * s) / 2, y + (ch - img.height * s) / 2, img.width * s, img.height * s);
-          }
-          if (items[k].qty > 1) {
-            ctx.fillStyle = "#d4af37"; ctx.beginPath(); ctx.arc(x + cw - 26, y + 26, 20, 0, Math.PI * 2); ctx.fill();
-            ctx.fillStyle = "#0a0a0d"; ctx.font = "bold 18px Outfit, sans-serif"; ctx.textAlign = "center";
-            ctx.fillText(`×${items[k].qty}`, x + cw - 26, y + 32);
-          }
-        });
+
+      // ---- lid (left) ----
+      const lid = document.createElement("canvas");
+      lid.width = SIZE; lid.height = SIZE;
+      const lc = lid.getContext("2d");
+      const boxColor = BOX_COLOURS[packaging] || "#141418";
+      const grad = lc.createLinearGradient(0, 0, SIZE, SIZE);
+      grad.addColorStop(0, shade(boxColor, 1.25)); grad.addColorStop(0.55, boxColor); grad.addColorStop(1, shade(boxColor, 0.7));
+      lc.fillStyle = grad; lc.fillRect(0, 0, SIZE, SIZE);
+      let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647); // fixed texture, no flicker
+      for (let k = 0; k < 2500; k++) { // subtle paper / wood texture
+        lc.fillStyle = `rgba(255,255,255,${rnd() * 0.035})`;
+        lc.fillRect(rnd() * SIZE, rnd() * SIZE, 2, 2);
       }
+      lc.strokeStyle = "rgba(212,175,55,0.55)"; lc.lineWidth = 6; lc.strokeRect(40, 40, SIZE - 80, SIZE - 80);
+      const lidOut = document.createElement("canvas");
       if (logo?.url) {
         const li = await loadImage(logo.url);
         if (cancelled) return;
         if (li) {
-          const lh = 70, lw = Math.min(260, (li.width / li.height) * lh);
-          ctx.drawImage(li, W - 80 - lw, 30, lw, lh);
+          const aspect = li.width / li.height, w = 0.62, h = Math.min(0.42, w / aspect);
+          renderMockup(lidOut, { base: lid, logo: li, corners: [[0.5 - w / 2, 0.42 - h / 2], [0.5 + w / 2, 0.42 - h / 2], [0.5 + w / 2, 0.42 + h / 2], [0.5 - w / 2, 0.42 + h / 2]], effect: LID_FINISH[packaging] || "foil_gold" });
         }
       }
+      const lidSrc = lidOut.width > 0 ? lidOut : lid;
+      const lx = 50, ly = 130, ls = 500;
+      ctx.save(); ctx.shadowColor = "rgba(0,0,0,0.6)"; ctx.shadowBlur = 30; ctx.shadowOffsetY = 14;
+      ctx.drawImage(lidSrc, lx, ly, ls, ls); ctx.restore();
+      if (!logo?.url) {
+        ctx.fillStyle = "rgba(255,255,255,0.5)"; ctx.font = "22px Outfit, sans-serif"; ctx.textAlign = "center";
+        ctx.fillText("Upload your logo to see it on the lid", lx + ls / 2, ly + ls / 2);
+      }
+      ctx.fillStyle = "#d4af37"; ctx.font = "600 22px Outfit, sans-serif"; ctx.textAlign = "left";
+      ctx.fillText(`${packaging.toUpperCase()} — LID`, lx, ly - 22);
       if (message.trim()) {
-        ctx.fillStyle = "#f5efe0"; ctx.fillRect(bx, by + bh + 20, bw, 70);
-        ctx.fillStyle = "#2a2418"; ctx.font = "italic 26px Georgia, serif"; ctx.textAlign = "center";
-        ctx.fillText(`“${message.trim().slice(0, 90)}”`, W / 2, by + bh + 64);
+        ctx.fillStyle = "#f5efe0"; ctx.fillRect(lx, ly + ls + 30, ls, 74);
+        ctx.fillStyle = "#2a2418"; ctx.font = "italic 22px Georgia, serif"; ctx.textAlign = "center";
+        ctx.fillText(`“${message.trim().slice(0, 60)}”`, lx + ls / 2, ly + ls + 75);
+      }
+
+      // ---- contents (right) ----
+      const gx = 610, gy = 130, gw = 540, gh = 600;
+      ctx.fillStyle = "#d4af37"; ctx.font = "600 22px Outfit, sans-serif"; ctx.textAlign = "left";
+      ctx.fillText("INSIDE THE BOX", gx, gy - 22);
+      const n = items.length;
+      if (n === 0) {
+        ctx.strokeStyle = "rgba(212,175,55,0.3)"; ctx.setLineDash([10, 8]); ctx.strokeRect(gx, gy, gw, gh); ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(255,255,255,0.45)"; ctx.font = "24px Outfit, sans-serif"; ctx.textAlign = "center";
+        ctx.fillText("Add products to fill your box", gx + gw / 2, gy + gh / 2);
+      } else {
+        const cols = n === 1 ? 1 : n <= 4 ? 2 : 3;
+        const rows = Math.ceil(n / cols), pad = 16;
+        const cw = (gw - pad * (cols - 1)) / cols, ch = Math.min(cw * 1.18, (gh - pad * (rows - 1)) / rows);
+        const imgs = await Promise.all(items.map((i) => loadImage(resolveMedia(i.product.image_url, 500))));
+        if (cancelled) return;
+        imgs.forEach((img, k) => {
+          const x = gx + (k % cols) * (cw + pad), y = gy + Math.floor(k / cols) * (ch + pad);
+          ctx.fillStyle = "#ffffff"; ctx.fillRect(x, y, cw, ch - 40);
+          if (img) {
+            const sc = Math.max(cw / img.width, (ch - 40) / img.height); // fill the tile
+            ctx.save(); ctx.beginPath(); ctx.rect(x, y, cw, ch - 40); ctx.clip();
+            ctx.drawImage(img, x + (cw - img.width * sc) / 2, y + (ch - 40 - img.height * sc) / 2, img.width * sc, img.height * sc);
+            ctx.restore();
+          }
+          ctx.fillStyle = "#15151a"; ctx.fillRect(x, y + ch - 40, cw, 40);
+          ctx.fillStyle = "#ffffff"; ctx.font = "17px Outfit, sans-serif"; ctx.textAlign = "left";
+          const label = `${items[k].qty > 1 ? items[k].qty + " × " : ""}${items[k].product.name}`;
+          ctx.fillText(label.length > 34 ? label.slice(0, 33) + "…" : label, x + 10, y + ch - 14);
+        });
       }
       ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.font = "16px Outfit, sans-serif"; ctx.textAlign = "right";
-      ctx.fillText("Preview composition of catalogue photos — not a photograph of the final box", W - 20, H - 14);
-      // detect tainted canvas (an image host without CORS) so we don't promise a mockup upload
+      ctx.fillText("Preview using catalogue photos — final packaging and print are confirmed with a proof", W - 20, H - 14);
       try { ctx.getImageData(0, 0, 1, 1); setPreviewOk(true); } catch { setPreviewOk(false); }
     };
     draw();
@@ -133,7 +167,7 @@ const GiftBoxDesigner = () => {
       feature="giftbox"
       badge="Gift Box Designer"
       title="Design Your Custom Gift Box"
-      subtitle="Pick real products from our catalogue, choose packaging, add your logo and message, and send it to us for a quotation."
+      subtitle="Pick real products from our catalogue, choose packaging, and see your logo finished on the box lid (foil, print or engraving). Then send it to us for a quotation."
     >
       <div className="grid lg:grid-cols-[1fr_1.1fr] gap-6">
         <div className="space-y-6">

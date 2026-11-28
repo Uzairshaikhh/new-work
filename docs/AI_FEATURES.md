@@ -6,12 +6,12 @@ This document describes the features added on the `feature/ai-ecosystem` branch,
 
 | Feature | How it works | Label shown to users |
 |---|---|---|
-| Gift Concierge (chat) | Rule-based parser (quantity, budget, occasion, recipient, products, colours, city, deadline in English/Hindi/Marathi) plus keyword scoring over the **real** MongoDB catalogue. Optionally phrased by Gemini (free tier) **only when enabled**, and Gemini may only pick from real candidate products. | "Suggestions from our catalogue rules" or "Suggestions phrased by AI (Gemini free tier)" |
+| Gift Concierge (chat) | **With Gemini on:** Gemini (free tier) reads the request plus earlier messages and picks from up to 30 real candidate products; any ID not in the catalogue is dropped. **Fallback / without Gemini:** a rule-based parser (quantity, budget, occasion, recipient, products, colours, city, deadline in English/Hindi/Marathi, follow-ups like "make it 300 and add pens") with whole-word matching over the real catalogue. Items you don't list (e.g. t-shirts) get an honest answer plus a "send this requirement to our team" request (Custom Product). | "Suggestions from our catalogue rules" or "Suggestions phrased by AI (Gemini free tier)" |
 | Voice assistant | Browser Web Speech API (speech-to-text + text-to-speech). No server or paid speech API. Hidden where the browser lacks support; text chat always works. | — |
 | Multilingual (EN/HI/MR) | Predefined, hand-written reply templates and keyword lists, not machine translation. Gemini (if enabled) replies in the chosen language. | — |
 | Smart recommendations | Same rule-based scorer (`/api/ai/recommendations`). | "rule-based" |
-| Gift Box Designer | Browser canvas composition of **actual product photos**, not AI image generation. | "Preview composition of catalogue photos — not a photograph" |
-| Branding Studio | Browser canvas logo placement and recolouring. | "MOCKUP PREVIEW — not a final production proof" |
+| Gift Box Designer | Browser canvas: the box lid with the customer's logo finished to suit the packaging (gold foil on black, engraving on kraft/wood, etc.) beside the **actual product photos**. Not AI image generation. | "Preview composition of catalogue photos — not a photograph" |
+| Branding Studio | **Realistic mockup engine** (browser, ₹0). The logo is perspective-warped into a 4-corner area on the product, follows the photo's lighting, and supports colour print, laser engraving (dark/light), embossing, and gold/silver foil. **Genuine AI (Gemini vision, free tier):** finds where the logo goes on each product photo once and saves it, so later customers get it instantly. Admins can review it, adjust it, or click "Detect with AI". | "MOCKUP PREVIEW — not a final production proof" |
 | Visual Search | 64-bin colour histogram computed in the browser; compared with a product colour index. Matches colours and tones, not objects. | "colour match" |
 | Gifting Calendar | Fixed-date occasions, plus lunar festivals shown as usual months (not guessed dates). `.ics` reminders generated in the browser. | — |
 | Marketing generator (admin) | Templates by default; Gemini if enabled. Drafts need admin approval; nothing is auto-published. | "Template-based draft" or "Generated with Gemini" |
@@ -56,7 +56,7 @@ There are **no retries and no fallback to any other (paid) model**. Customers se
 
 - **No local AI models were installed.** Render's free instance (512 MB RAM, shared CPU, sleeps when idle) cannot run LLMs, Sentence-Transformers, FAISS, CLIP or background-removal models without crashing or slowing the site.
 - **AI background removal: not included.** Server-side models are too heavy for the host, and the common in-browser library (`@imgly/background-removal`) is AGPL-licensed. Photo Studio offers a simple near-white background clean-up and clearly labels it as not AI.
-- **AI image generation: not included** (no genuinely free, reliable API). Gift Box and Branding previews are browser compositions of real product photos.
+- **AI image generation/editing: not included.** Google's image models (e.g. Gemini Flash Image) have **no free tier**, and generic free models redraw and distort logos. Previews use the realistic mockup engine instead, and AI is used only to *locate* the logo area (free-tier vision).
 - **Visual search index** is built in the admin's browser (AI Control Centre → "Index remaining products"), so the server does no image processing. Re-run it after adding products.
 
 ## 6. Browser API dependencies
@@ -91,6 +91,7 @@ Images from hosts without CORS headers cannot be exported from a canvas. The too
 | `MONGO_URL`, `DB_NAME`, `JWT_SECRET`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` | yes | unchanged |
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | for uploads | Without them the server still starts; uploads return 503. |
 | `GEMINI_API_KEY` | optional | Use a key from a Google project with **no billing account**. |
+| `GEMINI_BASE_URL` | never in production | Only for local testing against a stand-in server. |
 | `CORS_ORIGINS` | optional | unchanged |
 
 ## 10. Remaining non-AI operational costs

@@ -255,7 +255,27 @@ PRODUCT_TERMS = {
     "trophy": ["trophy", "award", "memento", "ट्रॉफी"],
     "umbrella": ["umbrella", "छाता", "छत्री"],
     "lamp": ["lamp", "diya", "दीया", "पणती"],
+    "coaster": ["coaster", "कोस्टर"],
+    "opener": ["bottle opener", "opener"],
+    "luggage tag": ["luggage tag", "bag tag", "tag belt"],
+    "card holder": ["card holder", "visiting card", "business card"],
+    "stand": ["mobile stand", "laptop stand", "phone stand"],
+    "wrist band": ["wrist band", "wristband"],
+    "lanyard": ["lanyard", "id card"],
+    "badge": ["badge"],
+    "eco": ["eco friendly", "eco-friendly", "eco", "bamboo", "jute", "recycled", "cork", "plantable"],
 }
+
+SET_RE = re.compile(r"\b\d+\s*in\s*1\b|gift\s*set|combo|\bkit\b|hamper")
+GREETING_RE = re.compile(r"^\s*(hi+|hello+|hey+|namaste|namaskar|good\s+(morning|afternoon|evening)|नमस्ते|नमस्कार|हॅलो|हेलो)\b", re.I)
+
+
+def is_set(name_l: str) -> bool:
+    return bool(SET_RE.search(name_l))
+
+
+def norm_name(n: str) -> str:
+    return re.sub(r"\s+", " ", (n or "").strip().lower())
 
 RECIPIENTS = {
     "employees": ["employee", "employees", "staff", "team", "कर्मचारी", "कर्मचारि", "स्टाफ", "टीम"],
@@ -301,6 +321,17 @@ def parse_requirements(text: str) -> Dict[str, Any]:
         if m and not re.search(r"(₹|rs|rupee)", t[m.end():m.end() + 8], re.I):
             req["quantity"] = _num(m.group(1))
 
+    if "quantity" not in req:
+        m = re.search(r"(?:make it|change (?:it )?to|increase (?:it )?to|reduce (?:it )?to|update to|now)\s+(\d[\d,]*)\s*(k\b)?", t, re.I)
+        if m:
+            req["quantity"] = _num(m.group(1), m.group(2))
+    if "quantity" not in req:
+        for m in re.finditer(r"(?<![₹\d.])(\d[\d,]*)\s*(k\b)?\s*([^\s\d₹,.]+)", t):
+            word = m.group(3).lower()
+            if len(word) >= 3 and any(w.startswith(word[:4]) for words in PRODUCT_TERMS.values() for w in words):
+                req["quantity"] = _num(m.group(1), m.group(2))
+                break
+
     m = BUDGET_RE.search(t) or BUDGET_RE2.search(t)
     if m:
         amount = _num(m.group(1), m.group(2))
@@ -321,7 +352,13 @@ def parse_requirements(text: str) -> Dict[str, Any]:
         if any(re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", low) for w in words):
             req["recipient"] = name
             break
-    interests = [k for k, words in PRODUCT_TERMS.items() if any(w in low for w in words)]
+    def said(w: str) -> bool:
+        if not w.isascii():
+            return w in low
+        return re.search(r"(?<![a-z])" + re.escape(w) + r"(?:s|es)?(?![a-z])", low) is not None
+    interests = [k for k, words in PRODUCT_TERMS.items() if any(said(w) for w in words)]
+    if "opener" in interests and "bottle" in interests and "bottle opener" in low:
+        interests.remove("bottle")  # "bottle opener" is one product
     if interests:
         req["interests"] = interests
     colours = [c for c in COLOURS if re.search(r"(?<![a-z])" + re.escape(c) + r"(?![a-z])", low)]
@@ -338,6 +375,8 @@ def parse_requirements(text: str) -> Dict[str, Any]:
         req["delivery_days"] = n * 7 if m.group(2).lower().startswith("week") else n
     if any(w in low for w in ("urgent", "asap", "जल्दी", "लवकर")):
         req["urgent"] = True
+    if GREETING_RE.match(t) and len(t) < 40:
+        req["greeting"] = True
     return req
 
 
@@ -356,6 +395,8 @@ T = {
         "branding": "All of these can be customised with your logo.",
         "combo": "Suggested combination",
         "cta": "Submit this as an enquiry to get a quote.",
+        "hello": 'Hello! I can help you choose corporate gifts. Tell me the occasion, how many people, your budget per person, and any products you have in mind (e.g. diaries, bottles, pens, bags).',
+        "unavailable": "We don't currently list {items} in our online catalogue. Our team can often source them for bulk orders — tap below to send this requirement and we'll get back to you.",
     },
     "hi": {
         "found": "आपकी ज़रूरत से मेल खाते हमारे कैटलॉग के {n} प्रोडक्ट",
@@ -367,6 +408,8 @@ T = {
         "branding": "इन सभी पर आपका लोगो लगाया जा सकता है।",
         "combo": "सुझाया गया कॉम्बो",
         "cta": "कोटेशन पाने के लिए इसे पूछताछ के रूप में भेजें।",
+        "hello": 'नमस्ते! मैं कॉर्पोरेट गिफ्ट चुनने में आपकी मदद कर सकता हूँ। अवसर, कितने लोग, प्रति व्यक्ति बजट और कौन से प्रोडक्ट (जैसे डायरी, बोतल, पेन, बैग) चाहिए, बताइए।',
+        "unavailable": 'हमारे ऑनलाइन कैटलॉग में अभी {items} उपलब्ध नहीं है। बल्क ऑर्डर के लिए हमारी टीम अक्सर इसे उपलब्ध करा सकती है — नीचे टैप करके अपनी ज़रूरत भेजें।',
     },
     "mr": {
         "found": "तुमच्या गरजेशी जुळणारी आमच्या कॅटलॉगमधील {n} उत्पादने",
@@ -378,6 +421,8 @@ T = {
         "branding": "या सर्वांवर तुमचा लोगो लावता येतो.",
         "combo": "सुचवलेले कॉम्बो",
         "cta": "कोटेशनसाठी ही चौकशी पाठवा.",
+        "hello": 'नमस्कार! कॉर्पोरेट गिफ्ट निवडण्यात मी मदत करू शकतो. प्रसंग, किती लोक, प्रति व्यक्ती बजेट आणि कोणती उत्पादने (उदा. डायरी, बाटली, पेन, बॅग) हवी आहेत ते सांगा.',
+        "unavailable": 'आमच्या ऑनलाइन कॅटलॉगमध्ये सध्या {items} उपलब्ध नाही. बल्क ऑर्डरसाठी आमची टीम ते उपलब्ध करून देऊ शकते — खाली टॅप करून तुमची गरज पाठवा.',
     },
 }
 
@@ -498,6 +543,7 @@ class ConciergeIn(BaseModel):
     message: str = Field(..., min_length=1, max_length=1000)
     language: str = Field("en", max_length=5)
     voice: bool = False
+    history: List[str] = Field(default_factory=list, max_length=4)  # previous customer messages (context only)
 
 
 class MarketingIn(BaseModel):
@@ -600,17 +646,18 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
             return "Model family has no free tier - blocked"
         return None
 
-    async def gemini_generate(feature: str, prompt: str) -> Optional[str]:
+    async def gemini_generate(feature: str, prompt: str, json_mode: bool = False, force: bool = False,
+                              image: Optional[Dict[str, str]] = None) -> Optional[str]:
         """Return generated text, or None when Gemini is unavailable for any reason.
         Never retries, never falls back to another (paid) model."""
         s = await get_ai_settings()
-        if gemini_block_reason(s):
+        if gemini_block_reason(s) and not force:
             return None
         g = s["gemini"]
         model = g["model"].lower()
         state = await db.settings.find_one({"key": "ai_provider_state"}, {"_id": 0}) or {}
         blocked_until = state.get("gemini_blocked_until")
-        if blocked_until and blocked_until > now_iso():
+        if blocked_until and blocked_until > now_iso() and not force:
             return None
         today = now_dt().strftime("%Y-%m-%d")
         used = await db.ai_usage_logs.count_documents({"provider": "gemini", "day": today})
@@ -618,11 +665,15 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
             await log_usage(feature, "gemini", False, "daily_cap_reached", model)
             return None
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        body = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.4, "maxOutputTokens": 700},
-        }
+        base_url = os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com").rstrip("/")  # override only for local testing
+        url = f"{base_url}/v1beta/models/{model}:generateContent"
+        gen_cfg = {"temperature": 0.4, "maxOutputTokens": 4096}  # room for "thinking" models + the answer
+        if json_mode:
+            gen_cfg["responseMimeType"] = "application/json"
+        parts: List[Dict[str, Any]] = [{"text": prompt}]
+        if image:
+            parts.insert(0, {"inline_data": {"mime_type": image["mime_type"], "data": image["data"]}})
+        body = {"contents": [{"parts": parts}], "generationConfig": gen_cfg}
 
         def _call():
             return requests.post(url, json=body, headers={"x-goog-api-key": GEMINI_KEY}, timeout=20)
@@ -636,7 +687,10 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
         if r.status_code == 200:
             try:
                 data = r.json()
-                text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+                parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+                text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                if not text.strip():
+                    raise ValueError("empty")
             except Exception:
                 await log_usage(feature, "gemini", False, "bad_response", model)
                 return None
@@ -677,6 +731,124 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
         except Exception:
             return None
 
+    # ---------------- AI: find where a logo goes on a product photo ----------------
+    def _sized_image_url(url: str) -> str:
+        if "res.cloudinary.com" in url and "/upload/" in url and not re.search(r"/upload/[a-z]_", url):
+            return url.replace("/upload/", "/upload/f_jpg,q_80,w_1000/")
+        return url
+
+    async def detect_logo_area(image_url: str) -> Optional[Dict[str, Any]]:
+        """Ask Gemini (free tier, vision input) for the printable area on a catalogue photo.
+        Returns corners as 0-1 fractions of the square preview canvas, or None."""
+        import base64
+        if not image_url.startswith("http"):
+            return None
+
+        def _fetch():
+            return requests.get(_sized_image_url(image_url), timeout=20)
+
+        try:
+            r = await asyncio.to_thread(_fetch)
+        except Exception:
+            return None
+        ctype = r.headers.get("content-type", "").split(";")[0]
+        if r.status_code != 200 or not ctype.startswith("image/") or len(r.content) > 4_000_000:
+            return None
+        prompt = (
+            "This is a product photo from a corporate gift catalogue. Find the single best area where a customer's "
+            "company logo would be printed on the MAIN product (e.g. a diary cover, the front of a bottle body, a pen "
+            "barrel, a bag's front panel, a mug's side). If the photo shows placeholder text such as 'Your Logo', "
+            "use that placeholder's location. Ignore any 'Amazing Groups' watermark. The area must lie fully on the "
+            "product surface. Return ONLY JSON: {\"box_2d\": [ymin, xmin, ymax, xmax], \"surface\": \"short description\", "
+            "\"finish\": one of [\"print\",\"engrave_dark\",\"engrave_light\",\"emboss\",\"foil_gold\"]} "
+            "with coordinates normalised to 0-1000. If there is no clear product surface, return {\"box_2d\": null}."
+        )
+        out = await gemini_generate("logo_area_ai", prompt, json_mode=True,
+                                    image={"mime_type": ctype, "data": base64.b64encode(r.content).decode()})
+        data = extract_json(out or "")
+        box = data.get("box_2d") if isinstance(data, dict) else None
+        if not (isinstance(box, list) and len(box) == 4):
+            return None
+        try:
+            ymin, xmin, ymax, xmax = [min(max(float(v), 0), 1000) / 1000 for v in box]
+        except (TypeError, ValueError):
+            return None
+        if xmax - xmin < 0.02 or ymax - ymin < 0.01:
+            return None
+        # photo is drawn contain-fit inside a square canvas: convert image fractions -> canvas fractions
+        iw, ih = _image_size(r.content)
+        if not iw or not ih:
+            iw = ih = 1
+        sc = min(1 / iw, 1 / ih)
+        ox, oy = (1 - iw * sc) / 2, (1 - ih * sc) / 2
+        fx = lambda x: round(ox + x * iw * sc, 4)  # noqa: E731
+        fy = lambda y: round(oy + y * ih * sc, 4)  # noqa: E731
+        finish = data.get("finish") if data.get("finish") in ("print", "engrave_dark", "engrave_light", "emboss", "foil_gold") else "print"
+        return {"image": image_url, "effect": finish, "ai_suggested": True, "surface": clean_str(data.get("surface"), 80),
+                "corners": [[fx(xmin), fy(ymin)], [fx(xmax), fy(ymin)], [fx(xmax), fy(ymax)], [fx(xmin), fy(ymax)]]}
+
+    def _image_size(b: bytes):
+        """Width/height from JPEG/PNG/WEBP headers (no image library needed)."""
+        import struct
+        try:
+            if b[:8] == b"\x89PNG\r\n\x1a\n":
+                return struct.unpack(">II", b[16:24])
+            if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+                if b[12:16] == b"VP8X":
+                    return 1 + int.from_bytes(b[24:27], "little"), 1 + int.from_bytes(b[27:30], "little")
+                if b[12:16] == b"VP8 ":
+                    w, h = struct.unpack("<HH", b[26:30]); return w & 0x3FFF, h & 0x3FFF
+                if b[12:16] == b"VP8L":
+                    bits = int.from_bytes(b[21:25], "little"); return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+            if b[:2] == b"\xff\xd8":
+                i = 2
+                while i < len(b) - 9:
+                    if b[i] != 0xFF:
+                        i += 1; continue
+                    marker = b[i + 1]
+                    if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                        h, w = struct.unpack(">HH", b[i + 5:i + 9]); return w, h
+                    i += 2 + int.from_bytes(b[i + 2:i + 4], "big")
+        except Exception:
+            pass
+        return 0, 0
+
+    @api_router.get("/ai/logo-area/{product_id}")
+    async def public_logo_area(product_id: str, request: Request):
+        """Saved logo area for a product. If none is saved yet and free Gemini is available, detect it ONCE
+        and save it, so every later customer gets it instantly with no further AI usage."""
+        await require_feature("branding")
+        p = await db.products.find_one({"id": product_id}, {"_id": 0, "image_url": 1, "branding_area": 1, "branding_area_checked": 1, "status": 1})
+        if not p or p.get("status") == "inactive":
+            raise HTTPException(status_code=404, detail="Product not found")
+        if p.get("branding_area"):
+            return {"area": p["branding_area"], "source": "saved"}
+        s = await get_ai_settings()
+        if gemini_block_reason(s) is not None or p.get("branding_area_checked"):
+            return {"area": None, "source": "none"}
+        rate_limit(request, "logo_area_ai", 10, 3600)
+        area = await detect_logo_area(p.get("image_url") or "")
+        if area:
+            await db.products.update_one({"id": product_id}, {"$set": {"branding_area": area}})
+            return {"area": area, "source": "ai"}
+        # remember a failed attempt only when Gemini actually answered (not on quota/network errors)
+        last = await db.ai_usage_logs.find_one({"feature": "logo_area_ai"}, {"_id": 0, "ok": 1}, sort=[("created_at", -1)])
+        if last and last.get("ok"):
+            await db.products.update_one({"id": product_id}, {"$set": {"branding_area_checked": now_iso()}})
+        return {"area": None, "source": "none"}
+
+    @api_router.post("/admin/ai/detect-logo-area")
+    async def admin_detect_logo_area(payload: Dict[str, Any], admin=Depends(get_current_admin)):
+        image = clean_str(payload.get("image"), 1000)
+        s = await get_ai_settings()
+        reason = gemini_block_reason(s)
+        if reason:
+            raise HTTPException(status_code=400, detail=f"AI detection needs Gemini: {reason}.")
+        area = await detect_logo_area(image)
+        if not area:
+            raise HTTPException(status_code=422, detail="AI couldn't find a clear logo area on this photo (or the daily limit is reached). Place it manually.")
+        return area
+
     # ---------------- catalogue cache (for recommendations) ----------------
     cache = {"at": 0.0, "products": [], "cats": {}}
 
@@ -695,6 +867,8 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
             p["_name_l"] = (p.get("name") or "").lower()
             p["_desc_l"] = (p.get("description") or "").lower()
             p["_cat_l"] = (p["_cat"] + " " + p["_sub"]).lower()
+            p["_catname_l"] = p["_cat"].lower()
+            p["_sub_l"] = p["_sub"].lower()
         cache.update(at=time.monotonic(), products=prods, cats=cats)
         return prods, cats
 
@@ -702,43 +876,83 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
         return {k: p.get(k) for k in ("id", "name", "description", "image_url", "price", "moq", "bulk_pricing",
                                       "featured", "badge", "category_id", "subcategory_id")} | {"category_name": p.get("_cat", "")}
 
+    # Words that identify a product IN THE CATALOGUE can differ from words customers type:
+    # "cap" in a product name is usually a pen cap, so only real headwear counts.
+    CATALOGUE_TERMS = {"cap": ["baseball cap", "sports cap", "printed cap", "caps", "topi"]}
+
+    def interest_terms(k: str) -> List[str]:
+        if k == "gift set":
+            return ["gift set", "combo", " in 1", "hamper", "kit"]
+        return [w.lower() for w in CATALOGUE_TERMS.get(k, PRODUCT_TERMS.get(k, [k]))]
+
+    term_re_cache: Dict[str, Any] = {}
+
+    def term_in(term: str, text: str) -> bool:
+        """Whole-word match for English terms ("pen" must not match "opener"); plain substring for Indic scripts."""
+        if not term.isascii():
+            return term in text
+        rx = term_re_cache.get(term)
+        if rx is None:
+            rx = term_re_cache[term] = re.compile(r"(?<![a-z])" + re.escape(term) + r"(?:s|es)?(?![a-z])")
+        return bool(rx.search(text))
+
+    def group_text(p: Dict[str, Any]) -> str:
+        return p["_sub_l"] or p["_catname_l"]
+
+    def matches_interest(p: Dict[str, Any], k: str) -> bool:
+        if k == "gift set":
+            return is_set(p["_name_l"]) or "gift set" in p["_cat_l"]
+        return any(term_in(t, p["_name_l"]) or term_in(t, group_text(p)) for t in interest_terms(k))
+
+    def in_category_of(p: Dict[str, Any], k: str) -> bool:
+        return k != "gift set" and any(term_in(t, group_text(p)) for t in interest_terms(k))
+
     def recommend(req: Dict[str, Any], free_text: str, limit: int = 6):
-        prods, _ = catalogue_sync["products"], None
-        terms: List[str] = []
-        for k in req.get("interests", []):
-            terms.append(k)
-            terms += [w for w in PRODUCT_TERMS.get(k, []) if w.isascii()][:3]
+        """Returns (picks, candidates, unavailable_interests). Only products that match what
+        the customer asked for are considered; nothing unrelated is padded in."""
+        prods = catalogue_sync["products"]
+        interests = req.get("interests", [])
+        available = [k for k in interests if any(matches_interest(p, k) for p in prods)]
+        unavailable = [k for k in interests if k not in available]
+        if interests and not available:
+            return [], [], unavailable
+        pool = [p for p in prods if any(matches_interest(p, k) for k in available)] if available else prods
+
         occasion_terms = OCCASION_TERMS.get(req.get("occasion", ""), [])
         recipient_terms = {"employees": ["bottle", "diary", "bag", "mug"],
                            "clients": ["gift set", "pen", "wallet", "premium"],
-                           "executives": ["premium", "gift set", "wallet", "pen"]}.get(req.get("recipient", ""), [])
-        # free-text words help when no known keyword matched
+                           "executives": ["premium", "gift set", "wallet", "pen"],
+                           "doctors": ["diary", "pen", "gift set"],
+                           "students": ["pen", "diary", "bottle", "bag"]}.get(req.get("recipient", ""), [])
         stop = {"need", "want", "gift", "gifts", "corporate", "for", "with", "the", "and", "per", "person", "our",
-                "within", "under", "budget", "employees", "people", "company", "some", "please", "suggest", "best"}
+                "within", "under", "budget", "employees", "people", "company", "some", "please", "suggest", "best",
+                "logo", "branding", "custom", "customised", "customized", "printing", "print", "pieces", "pcs"}
         words = [w for w in re.findall(r"[a-z]{3,}", free_text.lower()) if w not in stop][:8]
+        single_item = len(available) == 1 and available[0] != "gift set"
 
         scored = []
-        for p in prods:
+        for p in pool:
             score, why = 0.0, []
-            for t in terms:
-                if t in p["_name_l"]:
-                    score += 6; why.append(t)
-                elif t in p["_cat_l"]:
-                    score += 4; why.append(t)
-                elif t in p["_desc_l"]:
-                    score += 1.5
+            hit = [k for k in available if matches_interest(p, k)]
+            if hit:
+                score += 6 + 5 * (len(hit) - 1)  # sets containing ALL requested items rank higher
+                why += hit
+                if any(in_category_of(p, k) for k in hit):
+                    score += 3  # e.g. a product in "Pens & Writing" for a pen request
+            if single_item and is_set(p["_name_l"]):
+                score -= 4  # "keychain" should show keychains before gift sets that include one
             for t in occasion_terms:
-                if t in p["_name_l"] or t in p["_cat_l"]:
+                if term_in(t, p["_name_l"]) or term_in(t, p["_cat_l"]):
                     score += 2.5; why.append(f"popular for {req['occasion']}")
                     break
             for t in recipient_terms:
-                if t in p["_name_l"] or t in p["_cat_l"]:
+                if term_in(t, p["_name_l"]) or term_in(t, p["_cat_l"]):
                     score += 1.5; why.append(f"suits {req['recipient']}")
                     break
             for w in words:
-                if w in p["_name_l"]:
+                if term_in(w, p["_name_l"]):
                     score += 2
-                elif w in p["_desc_l"]:
+                elif term_in(w, p["_desc_l"]):
                     score += 0.5
             for c in req.get("colours", []):
                 if c in p["_name_l"] or c in p["_desc_l"]:
@@ -753,12 +967,20 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
                 score -= 8
             if p.get("featured"):
                 score += 0.5
-            if score > 1:
+            if score > 1 or (available and hit):
                 scored.append((score, p, why))
         scored.sort(key=lambda x: -x[0])
-        # diversity: max 2 per subcategory
+
+        # de-duplicate identical product names, then keep variety (max 2 per subcategory)
+        seen_names, unique = set(), []
+        for item in scored:
+            n = norm_name(item[1].get("name"))
+            if n in seen_names:
+                continue
+            seen_names.add(n)
+            unique.append(item)
         picked, per_group = [], defaultdict(int)
-        for score, p, why in scored:
+        for score, p, why in unique:
             g = p.get("subcategory_id") or p.get("category_id")
             if per_group[g] >= 2:
                 continue
@@ -766,7 +988,14 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
             picked.append((p, why))
             if len(picked) >= limit:
                 break
-        return picked, [p for _, p, _ in scored[:20]]
+        if len(picked) < limit:  # not enough variety: fill with the next best matches
+            ids = {p["id"] for p, _ in picked}
+            for score, p, why in unique:
+                if p["id"] not in ids:
+                    picked.append((p, why)); ids.add(p["id"])
+                    if len(picked) >= limit:
+                        break
+        return picked, [p for _, p, _ in unique[:30]], unavailable
 
     catalogue_sync: Dict[str, Any] = {"products": []}
 
@@ -823,53 +1052,85 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
             lang = "en"
         prods, _ = await catalogue()
         catalogue_sync["products"] = prods
-        req = parse_requirements(payload.message)
-        picks, candidates = recommend(req, payload.message)
+        history = [clean_str(h, 300) for h in payload.history[-3:] if h]
+        # Use earlier messages too, so "make it 200" or "with logo" refines the previous request
+        context_text = " ".join(history + [payload.message])
+        req = parse_requirements(context_text)
+        latest = parse_requirements(payload.message)
+        for k, val in latest.items():  # anything stated in the newest message overrides earlier messages
+            if k == "interests":
+                continue
+            req[k] = val
+        if "total_budget" in latest and "budget_per_person" not in latest:
+            req.pop("budget_per_person", None)
+        if latest.get("interests"):
+            adding = re.search(r"\b(add|also|plus|along with|as well)\b|और|भी|आणि|पण", payload.message, re.I)
+            if adding and history:
+                prev = parse_requirements(" ".join(history)).get("interests", [])
+                req["interests"] = list(dict.fromkeys(prev + latest["interests"]))
+            else:
+                req["interests"] = latest["interests"]  # a new product request replaces the old one
+        req.pop("greeting", None)
+        if latest.get("greeting") and len(latest) == 1:
+            req = {"greeting": True}
         tr = T[lang]
 
-        method = "rule-based"
-        ai_note = ""
-        reply = ""
+        picks, candidates, unavailable = ([], [], []) if req.get("greeting") else recommend(req, context_text)
         results = [{**public_card(p), "reason": reasons_text(p, why, req)} for p, why in picks]
+        method, ai_note, reply = "rule-based", "", ""
 
         s = await get_ai_settings()
-        if candidates and gemini_block_reason(s) is None:
+        if gemini_block_reason(s) is None and not req.get("greeting"):
+            pool = candidates or []
             cand_lines = "\n".join(
-                f'{c["id"]} | {c["name"]} | {c.get("_cat", "")} | MOQ {c.get("moq") or 1} | price: {c.get("price") or "on request"}'
-                for c in candidates[:15])
+                f'{c["id"]} | {c["name"]} | {c.get("_cat", "")} / {c.get("_sub", "")} | MOQ {c.get("moq") or 1} | '
+                f'price: {c.get("price") or "on request"}'
+                for c in pool[:30])
             language_name = {"en": "English", "hi": "Hindi", "mr": "Marathi"}[lang]
+            categories = ", ".join(sorted({p.get("_cat", "") for p in prods if p.get("_cat")}))
             prompt = (
-                "You are a gifting assistant for Amazing Groups, a corporate gift supplier in India.\n"
-                f"Customer requirement (anonymised): {anonymise(payload.message)}\n"
-                "Choose up to 6 products ONLY from this candidate list (id | name | category | MOQ | price).\n"
-                "Never invent products, prices or availability. If price is 'on request' say the team will quote.\n"
-                f"{cand_lines}\n"
-                f"Reply in {language_name}. Return strict JSON: "
-                '{"reply": "2-3 sentence answer", "picks": [{"id": "...", "reason": "short reason"}]}'
+                "You are the gifting assistant for Amazing Groups, a corporate gift manufacturer/supplier in Mumbai, India.\n"
+                f"Product categories we sell: {categories}.\n"
+                + (f"Earlier customer messages: {anonymise(' | '.join(history))}\n" if history else "")
+                + f"Latest customer message: {anonymise(payload.message)}\n"
+                + (f"Items the customer asked for that we do NOT list: {', '.join(unavailable)}. Say so honestly and suggest sending the requirement to our team.\n" if unavailable else "")
+                + "Candidate products from our catalogue (id | name | category | MOQ | price):\n"
+                + (cand_lines or "(no matching products)") + "\n"
+                "Rules: recommend ONLY ids from the candidate list (0-6 of them), best match first. Never invent products, "
+                "prices, stock or delivery times; prices are given on request by our team. Mention MOQ when the quantity is "
+                "below it. Explain briefly why each fits (occasion, recipients, budget, branding). If the requirement is "
+                f"unclear, ask one short follow-up question. Reply in {language_name}, friendly and concise (2-4 sentences).\n"
+                'Return ONLY JSON: {"reply": "...", "picks": [{"id": "...", "reason": "max 12 words"}]}'
             )
-            data = extract_json(await gemini_generate("concierge", prompt) or "")
-            if isinstance(data, dict) and isinstance(data.get("picks"), list):
-                by_id = {c["id"]: c for c in candidates}
-                ai_results = []
-                for pick in data["picks"][:6]:
+            data = extract_json(await gemini_generate("concierge", prompt, json_mode=True) or "")
+            if isinstance(data, dict) and isinstance(data.get("reply"), str) and data["reply"].strip():
+                by_id = {c["id"]: c for c in pool}
+                ai_results, seen = [], set()
+                for pick in (data.get("picks") or [])[:6]:
                     c = by_id.get(str(pick.get("id")))
-                    if c:  # drop anything not in our real catalogue
-                        ai_results.append({**public_card(c), "reason": clean_str(pick.get("reason"), 200)})
-                if ai_results:
-                    results = ai_results
-                    reply = clean_str(data.get("reply"), 800)
-                    method = "gemini"
-            if method != "gemini":
+                    if c and norm_name(c["name"]) not in seen:  # only real catalogue items, no duplicates
+                        seen.add(norm_name(c["name"]))
+                        ai_results.append({**public_card(c), "reason": clean_str(pick.get("reason"), 160)})
+                results = ai_results or results
+                reply = clean_str(data["reply"], 900)
+                method = "gemini"
+            else:
                 ai_note = "AI assistance is temporarily unavailable, so these suggestions come from our catalogue rules."
 
         if not reply:
-            if results:
+            if req.get("greeting"):
+                reply = tr["hello"]
+            elif unavailable and not results:
+                reply = tr["unavailable"].format(items=", ".join(unavailable))
+            elif results:
                 bits = [tr["found"].format(n=len(results))]
                 if req.get("quantity"):
                     bits.append(tr["qty"].format(q=req["quantity"]))
                 if req.get("occasion"):
                     bits.append(tr["occasion"].format(o=OCCASION_I18N.get(lang, {}).get(req["occasion"], req["occasion"])))
                 reply = " ".join(bits) + "."
+                if unavailable:
+                    reply += " " + tr["unavailable"].format(items=", ".join(unavailable))
                 if req.get("budget_per_person") and not any(parse_price(r.get("price")) for r in results):
                     reply += " " + tr["price_note"].format(b=int(req["budget_per_person"]))
                 reply += " " + tr["moq_note"]
@@ -884,7 +1145,9 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
             "reply": reply,
             "requirements": req,
             "products": results,
-            "combos": combos([(r, []) for r in results]) if results else [],
+            "unavailable": unavailable,
+            "can_request": bool(results or unavailable),
+            "combos": combos([(r, []) for r in results]) if len(results) > 1 else [],
             "method": method,
             "ai_note": ai_note,
             "language": lang,
@@ -900,7 +1163,7 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
         if base:
             text = f'{base["name"]} {base.get("_sub", "")}'
         req = parse_requirements(text)
-        picks, _ = recommend(req, text, limit=min(max(limit, 1), 12) + 1)
+        picks, _, _ = recommend(req, text, limit=min(max(limit, 1), 12) + 1)
         out = [{**public_card(p), "reason": reasons_text(p, why, req)} for p, why in picks if p["id"] != product_id]
         await log_usage("recommendations", "local", True)
         return {"products": out[:limit], "method": "rule-based"}
@@ -1359,7 +1622,7 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
         if doc.get("occasion") or text.strip():
             prods_all, _ = await catalogue()
             catalogue_sync["products"] = prods_all
-            picks, _ = recommend(parse_requirements(text + " " + (doc.get("occasion") or "")), text, limit=4)
+            picks, _, _ = recommend(parse_requirements(text + " " + (doc.get("occasion") or "")), text, limit=4)
             suggested = [{"id": p["id"], "name": p["name"]} for p, _ in picks]
         return {"summary": summary, "extracted": {**extracted, "quantity": qty, "budget_per_person": budget},
                 "missing": missing, "draft_reply": reply, "suggested_products": suggested, "method": method,
@@ -1447,6 +1710,36 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
         # Saving settings clears any provider cooldown so a fixed key/model can be retried once.
         await db.settings.update_one({"key": "ai_provider_state"}, {"$unset": {"gemini_blocked_until": ""}})
         return await ai_settings_get(admin)
+
+    @api_router.post("/admin/ai/test-gemini")
+    async def ai_test_gemini(admin=Depends(get_current_admin)):
+        """One tiny request to check the key + model. Counts toward the daily cap like any call."""
+        s = await get_ai_settings()
+        model = (s["gemini"].get("model") or "").lower()
+        if not GEMINI_KEY:
+            return {"ok": False, "message": "GEMINI_API_KEY is not set on the server (Render → Environment)."}
+        if not MODEL_NAME_RE.match(model):
+            return {"ok": False, "message": "Enter a model name first (copy it exactly from AI Studio), then Save."}
+        if any(w in model for w in BLOCKED_MODEL_WORDS):
+            return {"ok": False, "message": "That model family has no free tier and is blocked by the ₹0 policy."}
+        if not s["gemini"].get("free_tier_confirmed"):
+            return {"ok": False, "message": "Tick the no-billing confirmation first."}
+        out = await gemini_generate("connection_test", 'Reply with the JSON {"ok": true} only.', json_mode=True, force=True)
+        if out:
+            return {"ok": True, "message": f"Connected to {s['gemini']['model']}. Gemini is working."
+                    + ("" if s["gemini"].get("enabled") else " Tick 'Use Gemini' and save to turn it on for customers.")}
+        state = await db.settings.find_one({"key": "ai_provider_state"}, {"_id": 0}) or {}
+        last = await db.ai_usage_logs.find_one({"provider": "gemini"}, {"_id": 0, "error_type": 1}, sort=[("created_at", -1)])
+        err = (last or {}).get("error_type") or state.get("gemini_last_error") or "unknown_error"
+        hints = {
+            "auth_or_billing_error": "Google rejected the key. Check GEMINI_API_KEY on Render is the full key and the Generative Language API is enabled.",
+            "model_not_found": "That model name doesn't exist for your key. Copy an exact model name from AI Studio.",
+            "rate_limit": "Free-tier rate limit hit. Wait a minute and try again.",
+            "quota_exhausted": "Today's free quota for this model is used up. Try a different free model or wait until tomorrow.",
+            "daily_cap_reached": "Your daily cap in this page is reached. Raise it or wait until tomorrow.",
+            "network_error": "The server couldn't reach Google. Try again shortly.",
+        }
+        return {"ok": False, "message": hints.get(err, f"Gemini returned an error ({err})."), "error": err}
 
     @api_router.get("/admin/ai/usage")
     async def ai_usage(admin=Depends(get_current_admin)):

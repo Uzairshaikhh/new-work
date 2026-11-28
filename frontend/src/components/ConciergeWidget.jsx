@@ -10,7 +10,7 @@ const UI = {
   en: {
     title: "Gift Concierge", hello: "Hi! Tell me what you need — occasion, number of people, budget and any products you have in mind.",
     example: "e.g. Diwali gifts for 150 employees within ₹500 each, diary and bottle with logo",
-    placeholder: "Describe your gifting requirement…", enquire: "Get a quote for these", consent: "Include this chat summary with my request",
+    placeholder: "Describe your gifting requirement…", enquire: "Get a quote for these", source: "Send this requirement to our team", consent: "Include this chat summary with my request",
     rule: "Suggestions from our catalogue rules", ai: "Suggestions phrased by AI (Gemini free tier)", noVoice: "Voice input isn't supported in this browser — please type instead.",
     listening: "Listening…", view: "View", off: "The gift assistant is currently unavailable. You can still browse products or contact us.",
     tools: "More tools:", box: "Gift Box Designer", brand: "Branding Studio", visual: "Visual Search", cal: "Gifting Calendar",
@@ -18,7 +18,7 @@ const UI = {
   hi: {
     title: "गिफ्ट सहायक", hello: "नमस्ते! बताइए आपको क्या चाहिए — अवसर, कितने लोग, बजट और कौन से प्रोडक्ट।",
     example: "जैसे: दिवाली के लिए 150 कर्मचारियों के लिए ₹500 तक, डायरी और बोतल लोगो के साथ",
-    placeholder: "अपनी गिफ्टिंग ज़रूरत लिखें…", enquire: "इनका कोटेशन पाएं", consent: "इस चैट का सारांश मेरी रिक्वेस्ट में जोड़ें",
+    placeholder: "अपनी गिफ्टिंग ज़रूरत लिखें…", enquire: "इनका कोटेशन पाएं", source: "यह ज़रूरत हमारी टीम को भेजें", consent: "इस चैट का सारांश मेरी रिक्वेस्ट में जोड़ें",
     rule: "हमारे कैटलॉग नियमों से सुझाव", ai: "AI (Gemini फ्री टियर) द्वारा सुझाव", noVoice: "इस ब्राउज़र में वॉइस इनपुट उपलब्ध नहीं है — कृपया टाइप करें।",
     listening: "सुन रहे हैं…", view: "देखें", off: "गिफ्ट सहायक अभी उपलब्ध नहीं है। आप प्रोडक्ट देख सकते हैं या हमसे संपर्क कर सकते हैं।",
     tools: "और टूल:", box: "गिफ्ट बॉक्स डिज़ाइनर", brand: "ब्रांडिंग स्टूडियो", visual: "विज़ुअल सर्च", cal: "गिफ्टिंग कैलेंडर",
@@ -26,7 +26,7 @@ const UI = {
   mr: {
     title: "गिफ्ट सहाय्यक", hello: "नमस्कार! तुम्हाला काय हवे ते सांगा — प्रसंग, किती लोक, बजेट आणि कोणती उत्पादने.",
     example: "उदा. दिवाळीसाठी 150 कर्मचाऱ्यांसाठी ₹500 पर्यंत, डायरी आणि बाटली लोगोसह",
-    placeholder: "तुमची गिफ्टिंगची गरज लिहा…", enquire: "यांचे कोटेशन मिळवा", consent: "या चॅटचा सारांश माझ्या विनंतीत जोडा",
+    placeholder: "तुमची गिफ्टिंगची गरज लिहा…", enquire: "यांचे कोटेशन मिळवा", source: "ही गरज आमच्या टीमला पाठवा", consent: "या चॅटचा सारांश माझ्या विनंतीत जोडा",
     rule: "आमच्या कॅटलॉग नियमांवरून सूचना", ai: "AI (Gemini फ्री टियर) कडून सूचना", noVoice: "या ब्राउझरमध्ये व्हॉइस इनपुट उपलब्ध नाही — कृपया टाइप करा.",
     listening: "ऐकत आहे…", view: "पहा", off: "गिफ्ट सहाय्यक सध्या उपलब्ध नाही. तुम्ही उत्पादने पाहू शकता किंवा आमच्याशी संपर्क साधू शकता.",
     tools: "इतर टूल्स:", box: "गिफ्ट बॉक्स डिझायनर", brand: "ब्रँडिंग स्टुडिओ", visual: "व्हिज्युअल सर्च", cal: "गिफ्टिंग कॅलेंडर",
@@ -78,7 +78,9 @@ const ConciergeWidget = ({ onClose }) => {
     setMessages((m) => [...m, { role: "user", text: msg }]);
     setBusy(true);
     try {
-      const { data } = await api.post("/ai/concierge", { message: msg, language: lang, voice: viaVoice });
+      // earlier customer messages give context ("make it 200", "with logo")
+      const history = messages.filter((m) => m.role === "user").slice(-3).map((m) => m.text);
+      const { data } = await api.post("/ai/concierge", { message: msg, language: lang, voice: viaVoice, history });
       setMessages((m) => [...m, { role: "bot", ...data, query: msg }]);
       say(data.reply);
     } catch (e) {
@@ -109,18 +111,19 @@ const ConciergeWidget = ({ onClose }) => {
     rec.start();
   };
 
-  const lastBot = [...messages].reverse().find((m) => m.role === "bot" && m.products?.length);
+  const lastBot = [...messages].reverse().find((m) => m.role === "bot" && !m.error && (m.products?.length || m.can_request));
 
   const buildPayload = () => {
     const r = enquiry?.requirements || {};
     const summary = messages
       .filter((m) => m.role === "user")
       .map((m) => `Customer: ${m.text}`)
-      .concat(enquiry ? [`Assistant suggested: ${enquiry.products.map((p) => p.name).join(", ")}`] : [])
+      .concat(enquiry?.products?.length ? [`Assistant suggested: ${enquiry.products.map((p) => p.name).join(", ")}`] : [])
+      .concat(enquiry?.unavailable?.length ? [`Not in online catalogue: ${enquiry.unavailable.join(", ")}`] : [])
       .join("\n")
       .slice(0, 2900);
     return {
-      request_type: "concierge",
+      request_type: enquiry?.products?.length ? "concierge" : "custom_product",
       source: usedVoice ? "voice" : "chat",
       product_ids: (enquiry?.products || []).map((p) => p.id),
       quantity: r.quantity || null,
@@ -209,7 +212,7 @@ const ConciergeWidget = ({ onClose }) => {
               )}
               {m === lastBot && !enquiry && (
                 <button onClick={() => setEnquiry(m)} className="btn-amber w-full !py-2 !text-xs">
-                  <ClipboardList size={13} /> {t.enquire}
+                  <ClipboardList size={13} /> {m.products?.length ? t.enquire : t.source}
                 </button>
               )}
             </div>
@@ -221,7 +224,7 @@ const ConciergeWidget = ({ onClose }) => {
           <div className="pt-2 border-t border-[#d4af37]/15">
             <RequestSubmitForm
               buildPayload={buildPayload}
-              submitLabel={t.enquire}
+              submitLabel={enquiry.products?.length ? t.enquire : t.source}
               extraFields={
                 <label className="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
                   <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="accent-[#d4af37]" />
