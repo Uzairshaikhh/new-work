@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
-import { ChevronLeft, MessageCircle, Phone, Play, ShieldCheck, Truck, Package, Share2, Expand, X } from "lucide-react";
+import { ChevronLeft, MessageCircle, Phone, Play, ShieldCheck, Truck, Package, Share2, Expand, X, Wand2 } from "lucide-react";
 import { api, resolveMedia, getVideoEmbedUrl, track } from "../lib/api";
 import { BRAND, waLink } from "../lib/brand";
 import useSEO from "../hooks/useSEO";
@@ -194,9 +194,14 @@ const ProductDetail = () => {
               </div>
 
               {/* Customisation tools (open only on click) */}
-              <div className="flex flex-wrap gap-x-5 gap-y-2 mb-8 md:-mt-4 text-sm">
-                <Link to={`/branding-studio?product=${product.id}`} className="text-amber-brand hover:text-white transition-colors font-medium" data-testid="detail-branding-link">
-                  Preview your logo on this product →
+              {product.customization?.enabled !== false && (
+                <Link to={`/customise/${product.id}`} className="btn-ghost-gold w-full mb-4 md:-mt-4" data-testid="detail-customise-btn">
+                  <Wand2 size={16} /> Customise This Product
+                </Link>
+              )}
+              <div className="flex flex-wrap gap-x-5 gap-y-2 mb-8 text-sm">
+                <Link to={`/customise/${product.id}`} className="text-amber-brand hover:text-white transition-colors font-medium" data-testid="detail-branding-link">
+                  Preview your logo or names on this product →
                 </Link>
                 <Link to="/gift-box-designer" className="text-white/60 hover:text-amber-brand transition-colors">
                   Build a custom gift box →

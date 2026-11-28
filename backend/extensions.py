@@ -131,11 +131,38 @@ def clean_str(v: Any, n: int) -> str:
     return str(v or "").strip()[:n]
 
 
+def clean_design(d: Any) -> Dict[str, Any]:
+    """Keep only the known, size-limited parts of a Personalisation Studio design."""
+    if not isinstance(d, dict):
+        return {}
+    num = lambda x, lo, hi, dflt: (min(max(float(x), lo), hi) if isinstance(x, (int, float)) else dflt)
+    pts = lambda c: ([[round(num(p[0], -1, 2, 0), 4), round(num(p[1], -1, 2, 0), 4)] for p in c]
+                     if isinstance(c, list) and len(c) == 4 and all(isinstance(p, list) and len(p) == 2 for p in c) else [])
+    views = []
+    for v in (d.get("views") or [])[:6]:
+        if not isinstance(v, dict):
+            continue
+        layers = []
+        for l in (v.get("layers") or [])[:8]:
+            if not isinstance(l, dict) or l.get("type") not in ("logo", "text"):
+                continue
+            layers.append({
+                "type": l["type"], "text": clean_str(l.get("text"), 120), "font": clean_str(l.get("font"), 30),
+                "bold": bool(l.get("bold")), "italic": bool(l.get("italic")), "align": clean_str(l.get("align"), 10),
+                "color": clean_str(l.get("color"), 20), "effect": clean_str(l.get("effect"), 20),
+                "opacity": round(num(l.get("opacity"), 0, 1, 1), 2), "corners": pts(l.get("corners")),
+            })
+        views.append({"label": clean_str(v.get("label"), 40), "image": clean_str(v.get("image"), 1000),
+                      "colour": clean_str(v.get("colour"), 40), "layers": layers})
+    return {"views": views, "product_colour": clean_str(d.get("product_colour"), 40)}
+
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
 
 REQUEST_TYPES = {
+    "personalisation": "Product Personalisation",
     "gift_box": "AI Gift Box",
     "branding": "Branding",
     "product_customization": "Product Customization",
@@ -188,7 +215,17 @@ POPULAR_DEFAULTS = {
     "max_items": 12,
 }
 
-UPLOAD_KINDS = {"logo", "reference", "mockup"}
+UPLOAD_KINDS = {"logo", "reference", "mockup", "artwork"}
+SVG_BLOCKED = re.compile(rb"<\s*script|<\s*foreignobject|<\s*iframe|<\s*embed|<\s*object|<!entity|<!doctype"
+                         rb"|javascript:|data:text/html|\son[a-z]+\s*=|(?:xlink:)?href\s*=\s*[\"']\s*(?:https?:|//)", re.I)
+
+
+def sniff_svg(data: bytes) -> bool:
+    """Accept an SVG only if it is a plain drawing: no scripts, event handlers, embedded HTML or external links."""
+    head = data[:2048].lstrip().lower()
+    if not (head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in data[:4096].lower())):
+        return False
+    return not SVG_BLOCKED.search(data)
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
 
@@ -476,6 +513,12 @@ class CustomizationIn(BaseModel):
     logo_upload_id: str = Field("", max_length=64)
     reference_upload_id: str = Field("", max_length=64)
     mockup_upload_id: str = Field("", max_length=64)
+    # Personalisation Studio: one finished preview per product view, the original artwork file,
+    # the design settings (texts, fonts, colours, positions) and the customer's approval of the mockup.
+    mockup_upload_ids: List[str] = Field(default_factory=list, max_length=6)
+    artwork_upload_id: str = Field("", max_length=64)
+    design: Dict[str, Any] = Field(default_factory=dict)
+    design_approved: bool = False
     notes: str = Field("", max_length=3000)
     ai_summary: str = Field("", max_length=3000)
     ai_summary_consent: bool = False
@@ -1249,10 +1292,12 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
         if len(data) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="File is too large (max 5 MB).")
         ctype = sniff_image(data)
+        if not ctype and kind in ("logo", "artwork") and sniff_svg(data):
+            ctype = "image/svg+xml"
         if not ctype:
-            raise HTTPException(status_code=415, detail="Please upload a PNG, JPG or WEBP image.")
+            raise HTTPException(status_code=415, detail="Please upload a PNG, JPG, WEBP or a plain SVG image.")
         uid = str(uuid.uuid4())
-        ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[ctype]
+        ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/svg+xml": "svg"}[ctype]
         result = await put_object(f"{app_name}/customer-uploads/{uid}", data, ctype, private=True)
         await db.customer_uploads.insert_one({
             "id": uid, "public_id": result["path"], "kind": kind, "content_type": ctype, "ext": ext,
@@ -1320,6 +1365,15 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
             if up:
                 files[kind] = uid
 
+        for uid in payload.mockup_upload_ids[:6]:
+            if uid and await db.customer_uploads.find_one({"id": uid, "attached_to": None, "kind": "mockup"}, {"_id": 1}):
+                files.setdefault("mockups", []).append(uid)
+        if payload.artwork_upload_id and await db.customer_uploads.find_one(
+                {"id": payload.artwork_upload_id, "attached_to": None}, {"_id": 1}):
+            files["artwork"] = payload.artwork_upload_id
+        if payload.request_type == "personalisation" and not payload.design_approved:
+            raise HTTPException(status_code=400, detail="Please review and approve your design preview before submitting.")
+
         rid = str(uuid.uuid4())
         ref = await next_reference()
         t = now_iso()
@@ -1352,6 +1406,8 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
             "gift_box_items": [{"product_id": i.product_id, "qty": i.qty,
                                 "name": by_id.get(i.product_id, {}).get("name", "")} for i in payload.gift_box_items],
             "files": files,
+            "design": clean_design(payload.design),
+            "design_approved": payload.design_approved,
             "notes": payload.notes,
             "ai_summary": payload.ai_summary if payload.ai_summary_consent else "",
             "language": payload.language,
@@ -1375,7 +1431,8 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
                 return {"ok": True, "reference_id": existing["reference_id"], "id": existing["id"], "duplicate": True}
             raise HTTPException(status_code=500, detail="Could not save your request. Please try again.")
         if files:
-            await db.customer_uploads.update_many({"id": {"$in": list(files.values())}}, {"$set": {"attached_to": rid}})
+            ids = [u for v in files.values() for u in (v if isinstance(v, list) else [v])]
+            await db.customer_uploads.update_many({"id": {"$in": ids}}, {"$set": {"attached_to": rid}})
         return {"ok": True, "reference_id": ref, "id": rid}
 
     # =======================================================================
@@ -1541,7 +1598,8 @@ def register(api_router: APIRouter, db, get_current_admin, put_object, public_pr
         if r.status_code != 200:
             raise HTTPException(status_code=502, detail="Could not fetch the file from storage.")
         return Response(content=r.content, media_type=up.get("content_type", "application/octet-stream"),
-                        headers={"Cache-Control": "private, no-store"})
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                                 "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox"})
 
     @api_router.get("/admin/customization/export")
     async def export_requests(view: str = "all", type: str = "", status: str = "", q: str = "",

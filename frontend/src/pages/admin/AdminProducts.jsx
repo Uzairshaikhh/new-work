@@ -4,6 +4,7 @@ import { Plus, Pencil, Trash2, X, Search, Copy } from "lucide-react";
 import { toast } from "sonner";
 import FileUploader from "../../components/FileUploader";
 import LogoMockupEditor from "../../components/LogoMockupEditor";
+import ProductCustomizationSettings from "./ProductCustomizationSettings";
 import { defaultCorners } from "../../lib/mockup";
 
 
@@ -397,7 +398,7 @@ const catName = (id) => categories.find((c) => c.id === id)?.name || "—";
               <FileUploader value={form.video_url} onChange={(v) => setForm({ ...form, video_url: v })} label="Video (optional)" accept="video/*" testid="product-video" />
 
               <div className="border border-[#D4AF37]/15 p-4">
-                <label className="eyebrow block mb-2">Logo position for Branding Studio</label>
+                <label className="eyebrow block mb-2">Quick logo position <span className="normal-case tracking-normal text-neutral-600">(used when no views are set in Personalisation Studio below)</span></label>
                 <p className="text-xs text-neutral-500 mb-3">
                   {form.branding_area
                     ? (form.branding_area.ai_suggested ? "Set by AI ✨ — please check it looks right." : "Set ✓ — customers' logos appear in this area automatically.")
@@ -416,6 +417,9 @@ const catName = (id) => categories.find((c) => c.id === id)?.name || "—";
                   )}
                 </div>
               </div>
+
+              <ProductCustomizationSettings value={form.customization} onChange={(c) => setForm((f) => ({ ...f, customization: c }))}
+                images={[form.image_url, ...(form.images || [])]} productId={editing?.id} />
 
               <div>
                 <label className="eyebrow block mb-3">Product Badge</label>

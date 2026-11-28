@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 
 const VIEWS = [
-  ["all", "All Requests"], ["new", "New Requests"], ["gift_box", "AI Gift Box"], ["branding", "Branding"],
+  ["all", "All Requests"], ["new", "New Requests"], ["personalisation", "Product Personalisation"], ["gift_box", "AI Gift Box"], ["branding", "Branding"],
   ["product_customization", "Product Customization"], ["visual_search", "Visual Search"], ["concierge", "AI Concierge"],
   ["custom_product", "Custom Product"], ["corporate_gifting", "Corporate Gifting"], ["completed", "Completed"], ["archived", "Archived"],
 ];
@@ -217,10 +217,45 @@ const RequestDetail = ({ id, onClose, onChanged }) => {
             <section className="bg-[#0e0e0e] border border-[#D4AF37]/15 p-5">
               <div className="eyebrow mb-3">Uploaded files (private)</div>
               <div className="grid sm:grid-cols-3 gap-4">
+                {(req.files.mockups || []).map((u, i) => (
+                  <SecureImage key={u} uploadId={u} label={`Final preview – ${req.design?.views?.[i]?.label || `view ${i + 1}`}`} />
+                ))}
                 {req.files.logo && <SecureImage uploadId={req.files.logo} label="Logo" />}
+                {req.files.artwork && <SecureImage uploadId={req.files.artwork} label="Original artwork (SVG)" />}
                 {req.files.reference && <SecureImage uploadId={req.files.reference} label="Reference" />}
                 {req.files.mockup && <SecureImage uploadId={req.files.mockup} label="Mockup" />}
               </div>
+              <p className="text-[11px] text-neutral-500 mt-3">Click an image to open or download it.</p>
+            </section>
+          )}
+
+          {req.design?.views?.length > 0 && (
+            <section className="bg-[#0e0e0e] border border-[#D4AF37]/15 p-5" data-testid="design-details">
+              <div className="eyebrow mb-3">Customer design {req.design_approved && <span className="text-emerald-400 normal-case tracking-normal">· approved by customer</span>}</div>
+              {req.design.views.map((v, i) => (
+                <div key={i} className="mb-4 last:mb-0">
+                  <div className="flex items-center gap-3 mb-2">
+                    {v.image && <img src={resolveMedia(v.image, 120)} alt="" className="w-10 h-10 object-cover border border-[#D4AF37]/15" />}
+                    <span className="text-sm text-white">{v.label}{v.colour ? ` · ${v.colour}` : ""}</span>
+                    {v.image && <a href={resolveMedia(v.image)} target="_blank" rel="noopener noreferrer" className="text-[10px] text-[#D4AF37] ml-auto">Original product photo</a>}
+                  </div>
+                  <ul className="space-y-1 text-xs text-neutral-300">
+                    {v.layers.map((l, j) => {
+                      const xs = l.corners.map((p) => p[0]), ys = l.corners.map((p) => p[1]);
+                      const box = l.corners.length ? `at ${Math.round(Math.min(...xs) * 100)}%,${Math.round(Math.min(...ys) * 100)}% · ${Math.round((Math.max(...xs) - Math.min(...xs)) * 100)}×${Math.round((Math.max(...ys) - Math.min(...ys)) * 100)}% of photo` : "";
+                      return (
+                        <li key={j} className="flex flex-wrap gap-x-3 border-b border-[#D4AF37]/8 pb-1">
+                          <span className="text-[#D4AF37] w-10">{l.type === "logo" ? "Logo" : "Text"}</span>
+                          {l.type === "text" && <span className="text-white">“{l.text}”</span>}
+                          {l.type === "text" && <span>{l.font}{l.bold ? " bold" : ""}{l.italic ? " italic" : ""} · {l.align}</span>}
+                          <span>{l.effect?.replace(/_/g, " ")}{l.color ? ` · ${l.color}` : ""}</span>
+                          <span className="text-neutral-500">{box}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
             </section>
           )}
 

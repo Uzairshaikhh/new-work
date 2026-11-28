@@ -329,6 +329,8 @@ class ProductIn(BaseModel):
     # Where a customer's logo goes in the Branding Studio mockup:
     # {"image": <url of the product photo>, "corners": [[x,y] x4 as 0-1 fractions], "effect": "print"|...}
     branding_area: Optional[dict] = None
+    # Personalisation Studio settings (admin-configured, per product). See _check_customization.
+    customization: Optional[dict] = None
 
     @field_validator("branding_area", mode="before")
     @classmethod
@@ -350,6 +352,72 @@ class ProductIn(BaseModel):
         return {"image": str(v.get("image") or "")[:1000], "corners": clean,
                 "effect": v.get("effect") if v.get("effect") in effects else "print",
                 "ai_suggested": bool(v.get("ai_suggested")), "surface": str(v.get("surface") or "")[:80]}
+
+    @field_validator("customization", mode="before")
+    @classmethod
+    def _check_customization(cls, v):
+        return _clean_customization(v)
+
+
+
+_EFFECTS = ("print", "engrave_dark", "engrave_light", "emboss", "foil_gold", "foil_silver")
+_FONTS = ("jakarta", "arial", "georgia", "times", "courier", "trebuchet", "impact", "script")
+
+
+def _clean_corners(c):
+    if not (isinstance(c, list) and len(c) == 4):
+        return None
+    out = []
+    for pt in c:
+        if not (isinstance(pt, (list, tuple)) and len(pt) == 2):
+            return None
+        try:
+            x, y = float(pt[0]), float(pt[1])
+        except (TypeError, ValueError):
+            return None
+        out.append([round(min(max(x, -0.2), 1.2), 4), round(min(max(y, -0.2), 1.2), 4)])
+    return out
+
+
+def _clean_customization(v):
+    """Validate the per-product Personalisation Studio settings saved from admin."""
+    if not v:
+        return None
+    if not isinstance(v, dict):
+        raise ValueError("customization must be an object")
+    hexre = re.compile(r"^#[0-9a-fA-F]{6}$")
+    views = []
+    for view in (v.get("views") or [])[:8]:
+        if not isinstance(view, dict) or not str(view.get("image") or "").strip():
+            continue
+        zone = lambda z: ({"corners": cc, "effect": z.get("effect") if z.get("effect") in _EFFECTS else "print"}
+                          if isinstance(z, dict) and (cc := _clean_corners(z.get("corners"))) else None)
+        views.append({
+            "image": str(view["image"]).strip()[:1000],
+            "label": str(view.get("label") or "").strip()[:40],
+            "colour": str(view.get("colour") or "").strip()[:40],
+            "logo_zone": zone(view.get("logo_zone")),
+            "text_zone": zone(view.get("text_zone")),
+        })
+    methods = [m for m in (v.get("methods") or []) if m in _EFFECTS]
+    fonts = [f for f in (v.get("fonts") or []) if f in _FONTS]
+    text_colours = [c for c in (v.get("text_colours") or []) if isinstance(c, str) and hexre.match(c)][:12]
+    try:
+        max_scale = float(v.get("max_logo_scale") or 1.3)
+    except (TypeError, ValueError):
+        max_scale = 1.3
+    return {
+        "enabled": v.get("enabled", True) is not False,
+        "allow_logo": v.get("allow_logo", True) is not False,
+        "allow_text": v.get("allow_text", True) is not False,
+        "max_text_items": max(0, min(int(v.get("max_text_items") or 3), 6)),
+        "max_logo_scale": round(min(max(max_scale, 1.0), 3.0), 2),
+        "methods": list(dict.fromkeys(methods)),
+        "fonts": list(dict.fromkeys(fonts)),
+        "text_colours": list(dict.fromkeys(c.lower() for c in text_colours)),
+        "views": views,
+        "notes": str(v.get("notes") or "").strip()[:300],
+    }
 
 
 # ---------- Public Endpoints ----------
@@ -932,7 +1000,12 @@ async def create_product(payload: ProductIn, admin=Depends(get_current_admin)):
 
 @api_router.put("/admin/products/{product_id}")
 async def update_product(product_id: str, payload: ProductIn, admin=Depends(get_current_admin)):
-    res = await db.products.update_one({"id": product_id}, {"$set": payload.model_dump()})
+    doc = payload.model_dump()
+    # optional settings saved elsewhere are only changed when the caller actually sends them
+    for k in ("branding_area", "customization"):
+        if k not in payload.model_fields_set:
+            doc.pop(k, None)
+    res = await db.products.update_one({"id": product_id}, {"$set": doc})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Product not found")
     item = await db.products.find_one({"id": product_id}, {"_id": 0})

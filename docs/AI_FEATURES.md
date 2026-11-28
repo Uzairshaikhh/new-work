@@ -97,3 +97,17 @@ Images from hosts without CORS headers cannot be exported from a canvas. The too
 ## 10. Remaining non-AI operational costs
 
 Render hosting, MongoDB Atlas and Cloudinary usage are billed (or limited) under your existing plans. These features add some storage (requests, uploaded logos and mockups) and a few small API calls. They don't need any plan upgrade.
+
+## Product Personalisation Studio (`/customise/<productId>`, also `/branding-studio`)
+
+Browser-only (HTML Canvas), ₹0, no AI needed. "Customise This Product" button on every product page (hidden when the product's personalisation is switched off).
+
+- Customer: upload a logo (PNG/JPG/WEBP/SVG; unsafe SVGs are rejected), add up to N text items (names, company, message; fonts, bold/italic, alignment, colour), choose the finish (print, engraving, emboss, foil), move/resize/rotate/reshape on the product photo, switch product views and colours, undo/redo, original-photo toggle, download a watermarked PNG.
+- Rendering is a perspective warp + the photo's own lighting, so the design sits ON the product. It is labelled as a visual mockup.
+- Before submitting, the customer must press "Review my design" and tick approval; the server also refuses an unapproved personalisation request.
+- Saved with the request (`request_type: personalisation`): one finished preview per designed view (`files.mockups`), the logo, the original SVG (`files.artwork`), and `design` (every layer's text, font, colour, finish and position). Admin → Custom Requests → Product Personalisation.
+
+Admin → Products → edit → **Personalisation Studio** (stored as `product.customization`):
+`enabled`, `allow_logo`, `allow_text`, `max_text_items`, `max_logo_scale`, `methods` (finishes offered), `fonts`, `text_colours`, `views[]` (`image`, `label`, `colour`, `logo_zone`, `text_zone`), `notes`.
+With no views ticked, every product photo is offered and the quick logo position (or the AI-detected one) is used.
+Fonts are device/site fonts only, so nothing extra is downloaded.

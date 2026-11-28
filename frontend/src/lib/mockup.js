@@ -110,13 +110,15 @@ const hexToRgb = (hex) => {
 
 /** Draw the logo into a canvas with the area's aspect ratio (contain-fit, transparent padding),
  *  optionally removing a white background and recolouring it to a single colour. */
-export const prepareLogo = (logo, areaAspect, { removeWhite = true, color = null } = {}) => {
+export const prepareLogo = (logo, areaAspect, { removeWhite = true, color = null, align = "center" } = {}) => {
   const H = 400, W = Math.max(40, Math.round(H * Math.min(Math.max(areaAspect, 0.2), 8)));
   const c = document.createElement("canvas");
   c.width = W; c.height = H;
   const ctx = c.getContext("2d", { willReadFrequently: true });
   const s = Math.min(W / logo.width, H / logo.height);
-  ctx.drawImage(logo, (W - logo.width * s) / 2, (H - logo.height * s) / 2, logo.width * s, logo.height * s);
+  const free = W - logo.width * s;
+  const x = align === "left" ? 0 : align === "right" ? free : free / 2;
+  ctx.drawImage(logo, x, (H - logo.height * s) / 2, logo.width * s, logo.height * s);
   if (removeWhite || color) {
     try {
       const img = ctx.getImageData(0, 0, W, H);
@@ -153,16 +155,34 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
  * corners: 4 points as 0–1 fractions [TL, TR, BR, BL]. Returns { realistic: bool }.
  */
 export const renderMockup = (canvas, { base, logo, corners, effect = "print", color = null, opacity = 1, removeWhite = true }) => {
-  const S = SIZE;
-  canvas.width = S; canvas.height = S;
+  canvas.width = SIZE; canvas.height = SIZE;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  drawBase(ctx, base, S);
-  if (!logo || !corners) return { realistic: true };
+  drawBase(ctx, base, SIZE);
+  return { realistic: applyLayer(ctx, logo, corners, { effect, color, opacity, removeWhite }) };
+};
+
+/** Render a product photo with several layers (logos and texts) applied in order. */
+export const renderLayers = (canvas, base, layers = []) => {
+  canvas.width = SIZE; canvas.height = SIZE;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  drawBase(ctx, base, SIZE);
+  let realistic = true;
+  for (const l of layers) {
+    if (!l.img || !l.corners) continue;
+    realistic = applyLayer(ctx, l.img, l.corners, l) && realistic;
+  }
+  return { realistic };
+};
+
+/** Apply one logo/text image onto the product already drawn on ctx. Returns false if only a flat overlay was possible. */
+export const applyLayer = (ctx, logo, corners, { effect = "print", color = null, opacity = 1, removeWhite = true, align = "center" } = {}) => {
+  const S = SIZE;
+  if (!logo || !corners) return true;
 
   const quad = corners.map(([x, y]) => [x * S, y * S]);
   const { w, h } = quadSize(quad);
   const single = effect !== "print" ? null : color; // finishes other than print ignore logo colours
-  const prepared = prepareLogo(logo, w / Math.max(h, 1), { removeWhite, color: single });
+  const prepared = prepareLogo(logo, w / Math.max(h, 1), { removeWhite, color: single, align });
 
   const layer = document.createElement("canvas");
   layer.width = S; layer.height = S;
@@ -172,7 +192,7 @@ export const renderMockup = (canvas, { base, logo, corners, effect = "print", co
   const xs = quad.map((p) => p[0]), ys = quad.map((p) => p[1]);
   const bx = clamp(Math.floor(Math.min(...xs)) - 3, 0, S - 1), by = clamp(Math.floor(Math.min(...ys)) - 3, 0, S - 1);
   const bw = clamp(Math.ceil(Math.max(...xs)) + 3, 1, S) - bx, bh = clamp(Math.ceil(Math.max(...ys)) + 3, 1, S) - by;
-  if (bw <= 0 || bh <= 0) return { realistic: true };
+  if (bw <= 0 || bh <= 0) return true;
 
   let baseData;
   try {
@@ -180,7 +200,7 @@ export const renderMockup = (canvas, { base, logo, corners, effect = "print", co
   } catch {
     // product photo can't be read (no CORS): fall back to a flat overlay
     ctx.globalAlpha = opacity; ctx.drawImage(layer, 0, 0); ctx.globalAlpha = 1;
-    return { realistic: false };
+    return false;
   }
   const L = lctx.getImageData(bx, by, bw, bh).data;
   const B = baseData.data;
@@ -229,8 +249,60 @@ export const renderMockup = (canvas, { base, logo, corners, effect = "print", co
     }
   }
   ctx.putImageData(baseData, bx, by);
-  return { realistic: true };
+  return true;
 };
+
+// ---------- text ----------
+// Only fonts already on the page or built into devices (no extra downloads, so the site stays fast).
+export const FONTS = {
+  jakarta: ["Modern (site font)", "'Plus Jakarta Sans', system-ui, sans-serif"],
+  arial: ["Clean sans", "Arial, Helvetica, sans-serif"],
+  trebuchet: ["Rounded sans", "'Trebuchet MS', Verdana, sans-serif"],
+  impact: ["Bold display", "Impact, 'Arial Black', sans-serif"],
+  georgia: ["Classic serif", "Georgia, 'Times New Roman', serif"],
+  times: ["Formal serif", "'Times New Roman', Times, serif"],
+  courier: ["Typewriter", "'Courier New', Courier, monospace"],
+  script: ["Handwritten", "'Brush Script MT', 'Segoe Script', 'Apple Chancery', cursive"],
+};
+
+/** Draw text (up to 3 lines) on a transparent canvas, sized tightly to the text. */
+export const textToCanvas = ({ text = "", font = "jakarta", bold = false, italic = false, align = "center", color = "#111111" }) => {
+  const lines = String(text).split("\n").map((l) => l.trimEnd()).filter((l, i, a) => l || a.length === 1).slice(0, 3);
+  const px = 120, lh = px * 1.22;
+  const fam = (FONTS[font] || FONTS.jakarta)[1];
+  const spec = `${italic ? "italic " : ""}${bold ? "700" : "500"} ${px}px ${fam}`;
+  const m = document.createElement("canvas").getContext("2d");
+  m.font = spec;
+  const widths = lines.map((l) => m.measureText(l || " ").width);
+  const W = Math.max(40, Math.ceil(Math.max(...widths) + px * 0.3)), H = Math.ceil(lines.length * lh + px * 0.15);
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const ctx = c.getContext("2d");
+  ctx.font = spec; ctx.fillStyle = color || "#111111"; ctx.textBaseline = "middle";
+  ctx.textAlign = align === "left" ? "left" : align === "right" ? "right" : "center";
+  const x = align === "left" ? px * 0.15 : align === "right" ? W - px * 0.15 : W / 2;
+  lines.forEach((l, i) => ctx.fillText(l, x, px * 0.075 + lh * (i + 0.5)));
+  return c;
+};
+
+/** Fit a rectangle of the given aspect inside a (perspective) zone, centred; returns 4 corners. */
+export const fitInZone = (zone, aspect, fill = 0.92, align = "center", v = 0.5) => {
+  const S = 1000;
+  const { w, h } = quadSize(zone.map(([x, y]) => [x * S, y * S]));
+  let fw = 1, fh = 1;
+  if (w / Math.max(h, 1e-6) > aspect) fw = (h * aspect) / w; else fh = w / Math.max(aspect, 1e-6) / h;
+  fw *= fill; fh *= fill;
+  const u0 = align === "left" ? 0.04 : align === "right" ? 0.96 - fw : (1 - fw) / 2;
+  const v0 = Math.min(Math.max(v - fh / 2, 0), 1 - fh);
+  const [p00, p10, p11, p01] = zone;
+  const at = (u, t) => [ // bilinear point inside the zone
+    (1 - u) * (1 - t) * p00[0] + u * (1 - t) * p10[0] + u * t * p11[0] + (1 - u) * t * p01[0],
+    (1 - u) * (1 - t) * p00[1] + u * (1 - t) * p10[1] + u * t * p11[1] + (1 - u) * t * p01[1],
+  ];
+  return [at(u0, v0), at(u0 + fw, v0), at(u0 + fw, v0 + fh), at(u0, v0 + fh)];
+};
+
+export const quadArea = (q) => Math.abs(q.reduce((s, p, i) => { const n = q[(i + 1) % 4]; return s + p[0] * n[1] - n[0] * p[1]; }, 0)) / 2;
 
 /** A neutral "YOUR LOGO" sample used in admin when setting a product's logo area. */
 export const sampleLogo = () => {

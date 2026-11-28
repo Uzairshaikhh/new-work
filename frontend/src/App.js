@@ -135,6 +135,7 @@ function App() {
             <Route path="/gifting-tools" element={<Suspense fallback={null}><GiftingTools /></Suspense>} />
             <Route path="/gift-box-designer" element={<Suspense fallback={null}><GiftBoxDesigner /></Suspense>} />
             <Route path="/branding-studio" element={<Suspense fallback={null}><BrandingStudio /></Suspense>} />
+            <Route path="/customise/:productId" element={<Suspense fallback={null}><BrandingStudio /></Suspense>} />
             <Route path="/visual-search" element={<Suspense fallback={null}><VisualSearch /></Suspense>} />
             <Route path="/gifting-calendar" element={<Suspense fallback={null}><GiftingCalendar /></Suspense>} />
             <Route path="/admin-x9k2l-secret">

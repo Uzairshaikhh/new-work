@@ -9,7 +9,7 @@ const inputCls =
 /**
  * Shared contact + submit block for every customisation workflow.
  *  - buildPayload(): returns the request-specific fields (request_type, product_ids, ...)
- *  - getFiles(): optional async fn returning { logo?: Blob, reference?: Blob, mockup?: Blob }
+ *  - getFiles(): optional async fn returning { logo?, reference?, mockup?, artwork?: Blob, mockups?: Blob[] }
  * Success is shown ONLY after the backend confirms the save, with its reference ID.
  */
 const RequestSubmitForm = ({ buildPayload, getFiles, submitLabel = "Submit Request", extraFields = null, disabled = false, onSubmitted }) => {
@@ -29,12 +29,18 @@ const RequestSubmitForm = ({ buildPayload, getFiles, submitLabel = "Submit Reque
       const specific = (await buildPayload?.()) || {};
       if (getFiles) {
         const files = (await getFiles()) || {};
-        for (const [kind, blob] of Object.entries(files)) {
-          if (!blob || uploadedRef.current[kind]) continue;
-          try {
-            uploadedRef.current[kind] = await uploadCustomerFile(blob, kind, `${kind}.png`);
-          } catch (err) {
-            warning = `Your ${kind} image could not be uploaded (${err.message}) — the request was still sent; our team may ask you to share it on WhatsApp.`;
+        for (const [key, value] of Object.entries(files)) {
+          // `mockups` is a list (one finished preview per product view); everything else is one file
+          const list = Array.isArray(value) ? value : [value];
+          const kind = key === "mockups" ? "mockup" : key;
+          for (let i = 0; i < list.length; i++) {
+            const slot = Array.isArray(value) ? `${key}:${i}` : key;
+            if (!list[i] || uploadedRef.current[slot]) continue;
+            try {
+              uploadedRef.current[slot] = await uploadCustomerFile(list[i], kind);
+            } catch (err) {
+              warning = `Your ${kind} image could not be uploaded (${err.message}) — the request was still sent; our team may ask you to share it on WhatsApp.`;
+            }
           }
         }
       }
@@ -44,6 +50,8 @@ const RequestSubmitForm = ({ buildPayload, getFiles, submitLabel = "Submit Reque
         logo_upload_id: uploadedRef.current.logo || "",
         reference_upload_id: uploadedRef.current.reference || "",
         mockup_upload_id: uploadedRef.current.mockup || "",
+        mockup_upload_ids: Object.keys(uploadedRef.current).filter((k) => k.startsWith("mockups:")).sort().map((k) => uploadedRef.current[k]),
+        artwork_upload_id: uploadedRef.current.artwork || "",
         client_token: tokenRef.current,
       };
       const { data } = await api.post("/customization/submit", payload);
